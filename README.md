@@ -19,6 +19,8 @@ DaVinci Resolve, Vegas, Nuke and Natron. Box, diamond, circle, clock and the res
 the way the hardware made them: from a few waveforms and a comparator. No star
 wipe, I'm afraid.
 
+The [project page](https://stoatworks-labs.com/software/wipe/) has the downloads, the [user guide](https://stoatworks-labs.com/software/wipe/guide/) and the video.
+
 ![A soft circle wipe with a modulated border, revealing one test card over another](docs/hero.png)
 
 <sub>The repo's two test cards through the plugin: a circle at Opacity 0.42
