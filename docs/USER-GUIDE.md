@@ -18,9 +18,10 @@ from what that comparator does.
 edge, a gold border and the modulator on. Rendered by the offline harness
 rather than captured from Resolume.*
 
-> **Before you rely on this:** released at **v0.2.0**, which adds the OpenFX
-> build (a transition for DaVinci Resolve, Vegas, Nuke and Natron), and
-> still early days. The pattern generator is measured, not just asserted. An offline harness
+> **Before you rely on this:** this is **v0.2.1**, and it's still early days.
+> v0.2.0 added the OpenFX build (a transition for DaVinci Resolve, Vegas, Nuke
+> and Natron); v0.2.1 makes Aspect Comp reachable in Resolume, where Arena hid
+> it, and fixes how Wipe behaves there (see [Fader](#fader)). The pattern generator is measured, not just asserted. An offline harness
 > drives the plugin itself with two inputs at two different sizes. A hard edge lands on its
 > column with **0 pixels wrong**. A soft edge's position integrates to
 > **0.0000 px** of where the fader puts it. In Area law every pattern's revealed
@@ -28,11 +29,16 @@ rather than captured from Resolume.*
 > centre exactly as the parabola predicts (**41.855 px** measured, 41.855
 > predicted). The modulator's sine comes back at **16.0000 px** of 16. All 21
 > controls the harness can sweep change the picture.
-> It has **never been loaded into Resolume on macOS**.
+> On macOS, in Resolume Arena 7.29, SW Wipe v0.2.1 is listed among the layer blend modes, its
+> 25 controls are listed starting with Law, Opacity is hidden as Arena hides a mixer's first
+> control, and Pattern and Aspect Comp take the values set. Test builds that logged what Arena
+> wrote showed the layer's opacity fader and a transition both reaching Opacity. Nobody has
+> watched the picture there, and Arena's REST API can't show a mixer's picture.
 > On Windows, a build of v0.1.0 loads in Resolume Arena 7.27.1, is offered as a layer's Blend
-> Mode, is driven by the layer's opacity fader and hides only Aspect Comp, as designed. That was
-> on software rendering, and nobody has captured a picture of it inside Resolume, so it hasn't
-> been shown to render correctly there yet.
+> Mode, is driven by the layer's opacity fader and hides only its first control, which was then
+> Aspect Comp. That was on software rendering, and nobody has captured a picture of it inside
+> Resolume, so it hasn't been shown to render correctly there yet. v0.2.1 on Windows:
+> WINDOWS_PENDING.
 > The rest of what it assumes about how Resolume treats a mixer was measured on
 > Genlock, the fleet's first mixer.
 > **Try it on a spare layer first**, and please tell me about anything that misbehaves.
@@ -98,6 +104,13 @@ layer's opacity down and the layer below is wiped in; push it up and this layer 
 wiped back in. At 0 you see only the layer below, at 1 only this layer, and in
 between the wipe.
 
+**Or use it as a transition.** SW Wipe is in the list Resolume uses for
+transitions too. A transition drives the wipe: Resolume drives the control named
+Opacity with the transition's progress, as it does with the layer's fader
+(measured in Arena 7.29 on macOS). Nobody has watched the picture a transition
+makes inside Resolume yet (Windows:
+WINDOWS_PENDING), so try it before a show.
+
 The defaults are a plain hard **Horizontal** wipe: at half way this layer fills
 the left half and the layer below the right half, and as the fader rises the edge
 travels to the right. Then, in this order:
@@ -119,12 +132,12 @@ drawn in the unit square and stretched to the picture, so on a 16:9 composition 
 circle is an ellipse and a box is a rectangle, which is what an uncompensated
 generator actually drew.
 
-> **In Resolume this control is missing, on purpose.** Resolume Arena
-> doesn't show a mixer's first parameter at all (measured on Genlock, whose first
-> control vanished from the panel). So Wipe puts Aspect Comp first, because its
-> default is the right setting if it can never be changed: in Resolume, circles
-> are always round and the ellipse can't be reached. In Arena 7.27.1 on Windows,
-> Wipe's panel shows every control except Aspect Comp, so this works as intended.
+> **In Resolume, before v0.2.1, this control was missing.** Resolume Arena
+> doesn't show a mixer's first control at all (measured on Genlock, whose first
+> control vanished from the panel, and on Wipe in Arena 7.27.1 on Windows), and
+> Aspect Comp used to be first, so it stayed on and couldn't be turned off. From
+> v0.2.1 Opacity is first, so Aspect Comp shows in Resolume's panel like every
+> other control, and the ellipse can be chosen there.
 
 **Pattern**: the shape of the wipe. The default is **Horizontal**.
 
@@ -155,16 +168,32 @@ new picture arrives the same way as the last. Whether that's "from the centre" o
 wrong one, toggle **Reverse**. The first arrival at an end after the plugin is
 created doesn't count, and turning Flip-Flop off clears it.
 
+Under a Resolume **transition**, Flip-Flop doesn't alternate. Each transition runs
+the fader from 0 to 1, and the jump back to 0 for the next one counts as arriving
+at the other end, so every transition runs the same way. It does no harm; choose
+the direction with **Reverse**.
+
 ---
 
 ## Fader
 
+In Resolume's panel this group comes first from v0.2.1, before Pattern.
+
 **Opacity**: the fader. 0 is all A, the layer below; 1 is all B, this layer. The
-default is 0.5, but **in Resolume this is driven by the layer's opacity fader**,
-and the Opacity slider in the mixer's own panel is overridden: moving it or
-automating it does nothing. Use the layer's fader. (Measured on Genlock and on
-Wipe in Arena 7.27.1 on Windows. Whether a layer transition or the autopilot also
-moves it hasn't been tried.)
+default is 0.5, but **in Resolume this is driven for you**: by the layer's
+opacity fader when Wipe is the layer's blend mode, and by the transition's
+progress when Wipe is a transition. Resolume finds it by its name, Opacity,
+wherever it sits. It's Wipe's first control, which Resolume doesn't show, so
+there's no Opacity slider of the mixer's own to move or automate. Use the
+layer's fader, or a transition. (The binding to the layer's fader was measured
+on Genlock and on Wipe in Arena 7.27.1 on Windows. In Arena 7.29 on macOS, test
+builds that logged what Arena wrote saw the layer's fader and a transition both
+reach Opacity, in v0.2.1 and in v0.2.0 too; v0.2.1's Opacity is hidden and the
+other 25 controls are listed. Nobody has watched the picture there yet.
+Windows: WINDOWS_PENDING. Whether the autopilot moves it hasn't been tried.)
+
+Resolume saves a mixer's settings by name, so a composition saved with an older
+version of Wipe loads with the same look, although the controls have moved.
 
 At exactly 0 and exactly 1 the output is the untouched picture, bit for bit: no
 soft edge, border or wobble can leak into an end stop.
@@ -253,13 +282,15 @@ geometric scale. The default is about 2.6.
 **Mod Speed**: how fast the wobble travels along the edge, from 0 to 4 cycles a
 second. The default is a quarter of the way along, 1 cycle a second. At 0 it
 stands still. It runs on Resolume's clock, which Arena sends to a mixer every
-frame (measured on Genlock).
+frame (measured on Genlock). From v0.2.1, turning Mod Speed while the wobble runs
+changes how fast it travels, smoothly; before, the edge jumped, by whole cycles
+once the mixer had been running a few minutes. And the wobble no longer jumps a
+few frames after the mixer starts, when it switches to Resolume's clock.
 
 **Multiple H** and **Multiple V**: run the waveforms 1 to 8 times over, so the
 pattern repeats in cells. The default is 1 of each. Multiple V counts copies up
 the picture. Multiple H counts copies across one picture *height's* worth of
-width whenever Aspect Comp is on (the default, and the only setting Resolume can
-reach), because the horizontal ramp is scaled for the picture's shape before it
+width whenever Aspect Comp is on (the default), because the horizontal ramp is scaled for the picture's shape before it
 wraps: that keeps the cells square, so on a 16:9 picture Multiple H of 4 gives
 about seven copies across. With Aspect Comp off it's exactly N across, and a
 circle's cells are stretched with the picture. A Horizontal wipe uses Multiple H only
@@ -314,7 +345,10 @@ ceiling, not the average.
 setting has changed. It's under 0.06 ms for any single pattern, but it grows with
 the Multiples: about 2.8 ms for a Box at Multiple 8 × 8 and 7.8 ms for a Circle on
 a quiet machine, and up to 16.9 ms for the Circle on a busy one. If a moving fader
-stutters with both Multiples high, use Edge law.
+stutters with both Multiples high, use Edge law. Before v0.2.1, inside a host the
+calculation could run on every frame even when nothing had changed, which on tiled
+circles (a Circle at Multiple 8 × 8, 1080p) cost up to about 7 ms a frame. It now
+runs only when something changes.
 
 No timing has been taken inside Resolume.
 
@@ -325,8 +359,14 @@ No timing has been taken inside Resolume.
 **Only one of the two pictures shows.** The fader is at an end. In Resolume the
 fader is the layer's opacity, not the Opacity slider in the mixer's panel.
 
-**Moving the Opacity slider does nothing.** That's Resolume overriding it with
-the layer's opacity fader. Use the layer's fader.
+**There's no Opacity slider, or moving it does nothing.** From v0.2.1 Resolume
+doesn't show it, because it's the first control, and Resolume drives Opacity
+itself, from the layer's opacity fader or a transition. Before v0.2.1 the slider
+was there and Resolume overrode it. Use the layer's fader.
+
+**A transition doesn't move the wipe.** In Arena 7.29 on macOS a transition
+drives Opacity, in v0.2.0 and v0.2.1 alike (measured with test builds). If it
+doesn't in yours, it's worth reporting, with your Resolume version.
 
 **A control does nothing.** Some controls only act on some patterns: the
 positioner on Box, Diamond, Circle and Clock; Border Softness and the border
@@ -334,16 +374,20 @@ colour only with a Border Width; Mod Frequency and Mod Speed only with a Mod
 Amount.
 
 **The mixer does nothing at all.** That's what a shader that fails to compile
-looks like. The plugin writes a small log:
+looks like. (Before v0.2.1 it could also draw nothing, or draw added to or
+clipped by what was there, when the host left face culling, blending or a
+scissor switched on. It now switches those off while it draws, and gives the
+host's graphics state back exactly as it found it.) The plugin writes a small log:
 
 ```
 macOS    ~/Library/Logs/wipe/wipe.YYYY-MM-DD.log
 Windows  %LOCALAPPDATA%\wipe\logs\wipe.YYYY-MM-DD.log
 ```
 
-It records when an instance is created, the host's name and version and the file
-it was loaded from, the GL vendor, renderer and version when it is put on a layer,
-and an error line if the shader failed to compile.
+It records the build, the host's name and version and the file it was loaded
+from, the GL vendor, renderer and version when it is put on a layer, and an error
+line if the shader failed to compile. From v0.2.1 the folder and the file are made
+with the first line logged, not when Resolume creates the mixer.
 
 ---
 
@@ -390,7 +434,9 @@ an effect with two inputs, SourceFrom and SourceTo. Wire both, and keyframe
   preview draws them half as wide, so it looks the same. On an anamorphic
   format, Aspect Comp keeps a circle round as displayed.
 - **The border colour is one colour control**, not three.
-- **Aspect Comp can be changed.** Only Resolume hides it.
+- **The Pattern group comes first**, then Fader. From v0.2.1 the Resolume build
+  puts Fader first, because Resolume hides a mixer's first control; no
+  OpenFX host does.
 - **Area law is worked out for every frame.** It costs a few milliseconds at
   most, for a Circle with both Multiples at 8.
 
@@ -410,17 +456,23 @@ Multiples at 8 in Area law.
 
 ## Known limits
 
-- **Aspect Comp is hidden in Resolume.** Arena doesn't show a mixer's first
-  parameter, so Wipe puts Aspect Comp there on purpose. In Resolume it's always
-  on: circles are round and the ellipse can't be chosen. Checked with Wipe in
-  Arena 7.27.1 on Windows.
-- **The fader is the layer's opacity.** In Resolume the mixer's own Opacity
-  slider is overridden by the layer's opacity fader, so it can't be set or
-  automated separately. Whether a layer transition or the autopilot moves it
-  hasn't been tried on any mixer.
-- **Never loaded into Resolume on macOS.** In Resolume on Windows it has run only
-  on software rendering, and its picture there hasn't been captured. No graphics
-  card but the Mac it was built on has run it.
+- **Opacity is hidden in Resolume, on purpose.** Arena doesn't show a mixer's
+  first control, and the fader is the one control that can stay hidden, so from
+  v0.2.1 Wipe puts Opacity there. Before v0.2.1 it was Aspect Comp, which
+  Resolume hid (checked with Wipe in Arena 7.27.1 on Windows). v0.2.1 in Arena
+  7.29 on macOS hides Opacity and lists Aspect Comp.
+- **The fader is the layer's opacity, or the transition.** In Resolume, Opacity
+  can't be set or automated separately. A transition drives it in Arena 7.29 on
+  macOS (measured with test builds); the picture it makes hasn't been watched
+  inside Resolume (Windows: WINDOWS_PENDING). Whether the autopilot moves it
+  hasn't been tried.
+- **Flip-Flop doesn't alternate under a transition** (see [Pattern](#pattern)).
+- **Nobody has seen its picture inside Resolume.** On macOS, Arena 7.29 has only
+  run it under its REST API and logging test builds, and REST can't show a
+  mixer's picture. In
+  Resolume on Windows it has run only on software rendering, and its picture
+  there hasn't been captured. No graphics card but the Mac it was built on has
+  run it.
 - **Sizes are in pixels**, so a 4K edge is half the share of the picture of a
   1080p one.
 - **Area law with the modulator on** gives the area of the wipe without the

@@ -6,7 +6,15 @@ from pictures. C++17 + GLSL 4.10, CMake, universal macOS `.bundle` and a
 Windows `.dll`; and the same wipe as an OpenFX **transition**
 (`Wipe.ofx.bundle`, macOS/Windows/Linux, CPU render) — see "The OpenFX build"
 below. MIT. Home `github.com/stoatworks-labs/wipe`, released v0.1.0
-(2026-09-23); v0.2.0 adds the OpenFX build.
+(2026-09-23); v0.2.0 adds the OpenFX build. **v0.2.1** puts Opacity at index
+0, which Arena hides, so Aspect Comp (v0.2.0's index 0) can be reached, and
+carries the fixes under "Resolume's habits, found for v0.2.1" in the traps. It
+ships no Arena presets (see "Decisions"). v0.2.1 in Arena 7.29 on macOS:
+through REST, listed among the layer blend modes, 25 controls from Law,
+Opacity (index 0) hidden, Aspect Comp listed and reachable, Pattern and Aspect
+Comp read back what was set; through logging builds, the layer's fader and a
+transition reach Opacity by name. The picture is unwatched (see "v0.2.1 in
+Arena" below). v0.2.1 on Windows: WINDOWS_PENDING.
 genlock, the fleet's first mixer, was measured in Arena 7.27.1 (Windows,
 2026-09-23), and this build was corrected to what that session measured; Wipe
 itself was then probed in the same Arena the same day — see "What genlock
@@ -81,8 +89,9 @@ stop. That is what makes `--ends` a bitwise claim.
 
 ## Every number in the harness
 
-Every check runs at **640×360 and 320×180**, and each tolerance is derived from
-something physical, never fitted. The measurements go through a **float
+Every pixel check runs at **640×360 and 320×180** (v0.2.1's `--glstate` and
+`--cache` at 320×180 only; `--clock` and `--construct` read no pixels), and
+each tolerance is derived from something physical, never fitted. The measurements go through a **float
 framebuffer**: an 8-bit readback quantises every partial pixel to 1/255 and,
 on an axis-aligned edge, does it identically on every row, so the error is
 systematic and does not average out.
@@ -108,6 +117,14 @@ systematic and does not average out.
 | `--modulation` shape | RMS residual **0.02 px** | After removing the fitted sine; a triangle wave would leave 1.6 px. Measured 0.0000. Negative control: at 3 cycles the projection is 0. |
 | `--modulation` travel | **0.02/16 rad** | The edge moves by −m sin( 2πfv − 2πφ ), so its fitted phase is π − 2πφ and a quarter second at 1 Hz is −π/2 = 3π/2 mod 2π. Asserted against that AND against the plugin's own reduced phase (0.250000). |
 | `--flipflop` | **zero bytes**, four transitions | Each arrival at an end from the other end flips the direction; the box after an odd transition is the Reverse-on box bitwise, after an even one the Reverse-off box. The first arrival counts for nothing; with Flip-Flop off nothing counts. |
+| `--names` | **0** names over 16 characters, **0** used twice, index 0 `Opacity` (standard, default 0.5), ids 0..20 in order | FFGL's 16-byte name. Arena keys saved values by name, so a duplicate makes one control unreachable. The order is pinned by a table of **literal** ids, because everything else in the harness looks a control up by name or by its enum, which move with the code and would pass any reorder. |
+| `--host` (v0.2.1) | **zero codes**, 11 positions × 2 laws × 2 rasters | Index 0 set **by index**, 0 to 1 in tenths, against a second instance whose `Opacity` is set by name, on a soft circle (Aspect Comp is what keeps it round, so a fader that moved Aspect Comp instead would show). At 0 it is A and at 1 B, bitwise, and every tenth moves the picture. A layout check for any host that drives a mixer's first parameter by index; Arena does not, it drives `Opacity` by name. Run against v0.2.0's order, the check reports the wipe standing at its default half way while the circle goes elliptical below 0.5: the harness setting Aspect Comp by index, not something Arena did. Negative control: the reference moves with its Opacity too, so "the same" cannot pass by both standing still. |
+| `--clock` (v0.2.1) | the unit settles; every step in [0, 0.25 s); `elapsed` < 1 s after 24 frames; on the host's step to **1e-9** once settled | The unit left to the vote, as a host leaves it, so the 24 frames are paced in real time at 60 fps (the vote compares the host's step with the wall). From 88,113,550 ms (genlock's reading of a Mac Arena 7.29 a minute after launch) and again in seconds. 0.25 s is a scheduler's worst step with room; 1e-9 against ~1e-11, a step through an 88,113 s offset in double. v0.2.0 jumped to the host's absolute time on the frame the unit settled. No pixels, no negative control. |
+| `--speed` (v0.2.1) | the phase moves by one frame at the new speed to **1e-9** cycles; the fitted edge by the same within 0.02/16 rad, amplitude within 0.02 px | 600 s at 1 Hz, then Mod Speed 0.25 → 0.251 (1 → 1.004 Hz) for one frame. `--modulation`'s fit and tolerances, Mod Frequency 0.5 (four cycles). Negative control: speed × elapsed, v0.2.0's phase, is more than 0.01 cycles off (it is 2.4). |
+| `--glstate` (v0.2.1) | every piece of the host's state equal after InitGL and after each draw; **zero codes** against a clean context | A dirty host: its own program, vertex array, array buffer and textures on every unit the plugin binds, unit 3 active, the read framebuffer, viewport, clear colour, both alignments and the blend equation. InitGL on a second instance, then five draws: bindings only, additive blending left on, a scissor over a quarter of the picture, every face culled, all at once. Negative control: the framebuffer held another picture before the draw. 320×180. |
+| `--construct` (v0.2.1) | the process's first constructor < **1 ms**; no log folder after two constructors; the first line logged makes it | Run in a child (`--construct-probe DIR`, internal) so its constructor really is the process's first, against a plain folder and one whose name a shell would have to quote. 1 ms is a third of the fastest `mkdir -p` the fleet's slow constructors took. No GL. |
+| `--cache` (v0.2.1) | **one** Area solve over nine identical frames | Circle, Area law, 2×2, soft, the stack scribbled **immediately before** each ProcessOpenGL, as the host's own calls do between frames. Negative control: moving the fader solves again. 320×180. |
+| repeat (verify.sh, v0.2.1) | `cmp`, 40 frames | A take through `--pipe` at 320×180 (Circle, Area law, soft, a border, Flip-Flop, the fader crossing both ends, Mod Speed ramping 0.2 → 0.9) drawn once and `--repeat 3` per host instant: byte-identical. Negative control: the same take at 20 fps, what a per-call integrator would see, must differ. |
 | `--cpu` | **zero failures**; reported: 65 of 13,824,000 px differ by 1/255, none by more, worst float 1.8e-5 (GPU) | The OpenFX build's C++ shader, `Shade`, against the GLSL on a float framebuffer: eight settings × six fader positions × both rasters, the CPU fed by the same `BeginPass`/`LevelFor`/`UniformsFor` path WipeOFX.cpp takes. Off the edges a pixel must agree to 1/1024 — float32 through the same formulae; a few ULPs of w through the softest comparator (3.2 px) is ~3e-4. On an edge the GPU may be anything the CPU gives inside the GL spec's 1e-5 allowance on `uv` (the `--area` figure), applied to everything the shader does with uv — the waveform AND both bilinear fetches — and, with the modulator on, inside ModW × this renderer's own `sin` error, which the check MEASURES with a one-pass render of the modulator's expression (GLSL sets no precision for sin; GLSL ES's 2^-11 covers [-π, π] only). GPU: sin 1.1e-7 off, no pixel needs any allowance. Software renderer: sin 1.1e-3 off, 667 edge pixels inside the allowances, 0 failures. Negative controls: the CPU's level one pixel on fails **exactly one column** (360 of 360); the CPU on the wrong pattern fails 115,194 px. Mutation-checked: the C++ comparator's 0.5 → 0.6 fails the four soft-edge settings and none of the hard ones. |
 | `--pipe` | not asserted | A filming mode in genlock's shape (`gltest --pipe`, e10444b): stdin is A, `--pipe-src` B, cues through the plugin's own setter, `SetTime` in milliseconds as Arena sends it. Verified by an ffmpeg round trip at 640×360 with B from a FIFO at 480×270: an `Opacity` ramp 0→1 opens a circle from all-A to all-B, a held Opacity with Mod Amount on changes the picture frame to frame (the clock moves), 2.5 frames on stdin give 2 out, and a misspelled cue is refused. |
 | `--bench` | not asserted | No threshold is worth asserting on somebody else's GPU. The Area-law solve is timed beside it because it is the one cost that is not trivial. |
@@ -150,6 +167,13 @@ check:
   softness width — which is stated, and which is why the diamond and the
   lattice are not in it.
 - `--flipflop`: yes — bitwise comparison of two renders of the same plugin.
+- `--host`, `--cache` and verify.sh's repeat step: yes — the same plugin
+  against itself, bitwise, or a count of solves.
+- `--glstate`: this driver only; GL state is API, not raster, and its picture
+  half is the same plugin against itself.
+- `--speed`: as `--modulation`.
+- `--clock`, `--construct`: no rasteriser enters. `--clock` is paced in real
+  time, so a loaded machine can only push a step towards its 0.25 s bound.
 - Apple's software renderer — what GitHub's GPU-less macOS runner falls back
   to — is selectable on this Mac with `WPTEST_RENDERER=software`
   (`kCGLPFARendererID` = `kCGLRendererGenericFloatID`), and it reproduces the
@@ -196,8 +220,9 @@ that allowance, read off the key by the co-area formula (see "Every number"),
 with a negative control that every tolerance stays under a quarter-pixel shift
 of its own edge. The plugin was never wrong, and nothing in `source/` changed.
 CI went green on the commit that made the change (dd445f2, run 35926715895):
-all nine suites, and the control sweep, which the red `--area` had kept from
-ever running (21 swept, 0 dead).
+all nine suites of the time, and the control sweep, which the red `--area` had
+kept from ever running (21 swept, 0 dead). ctest has sixteen from v0.2.1, and
+CI runs them all.
 (Computing `uv` from `gl_FragCoord` would dodge the interpolator, but it is
 still a GL float result under the same spec clause, and a plugin change needs
 a release.)
@@ -255,6 +280,105 @@ loaded by Resolume Arena 7.27.1 (Windows, 2026-09-23) out of **Extra Effects**
 and offered as a layer **Blend Mode**, and the Arena binary names no other FFGL
 folder. An install to Extra Mixers installs nothing Arena sees.
 
+### Resolume's habits, found for v0.2.1
+
+Each was a real defect in v0.2.0, and each now has a check. All of it is
+proven by the harness against what Arena does, not yet watched in Arena. On
+macOS, Arena 7.29 confirms the index-0 half: over REST, Opacity hidden and
+Aspect Comp listed; through logging builds, the fader and a transition reach
+Opacity by name. Windows: WINDOWS_PENDING.
+
+**Arena hides a mixer's index 0, so only the fader may sit there.** Arena does
+not show a mixer's first parameter, on its panel or over REST, so nothing there
+can be reached from Arena, REST or Companion. The fader is the one control that
+may stay hidden: the layer's own fader already drives it by name. The SDK's own
+mixers put their mix value there too (ffglqs's `mixVal`, the Add example's
+`Opacity`). v0.2.0 had Aspect Comp at index 0, parked as harmless if never
+reached, so nobody could turn it off. Arena does **not** drive index 0:
+temporary builds that logged every value Arena wrote (Arena 7.29, macOS,
+2026-11-29) saw v0.2.0's Aspect Comp written once at load, with its default
+(1.0), and never again, while the layer's fader went 0.2, 0.85, 0.5, 1.0 and
+through two 3 s SW Wipe transitions. What Arena drives is the control **named**
+`Opacity`, wherever it sits. In v0.2.0, at index 4, the fader's values arrived
+exactly and each transition ramped it from about 0.02 to 0.98, about 25 steps
+a second, so v0.2.0's wipe did move in a transition. In v0.2.1, at index 0,
+the fader's values arrived the same way and a transition ramped it 0 to 1.
+**Opacity is index 0 now**, with Law beside it, because a host groups RUNS of
+same-group ids; everything else keeps its order. The name stays `Opacity`, and
+it is load-bearing: it is how Arena binds the layer fader and transitions to
+it. Arena keys saved values by name, so a composition saved with v0.2.0 loads
+with the same look. `--host` sets index 0 by index, a layout check for any host
+that drives a mixer's first parameter that way (Arena does not); `--names`
+pins the order by literal id; verify.sh's oxbow step reads `[ 0] Opacity`.
+
+**The clock change-over jumped the modulator.** The epoch was taken on the
+first frame, on the wall clock from zero, because Arena's unit is not voted
+until four or five frames in. On the frame the host's clock took over,
+`elapsed` jumped to the host's absolute time (about 88,113 s a minute after
+Arena launched on the Mac, genlock's reading), and the wobble with it. **Move
+the epoch when the clock changes source**: `elapsed` carries on by that
+frame's own step on the new clock (a step across the two clocks means
+nothing). `--clock`.
+
+**Mod Speed was speed × elapsed.** The two agree while the slider holds still.
+Turned, the product jumps by the change times the whole elapsed time: ten
+minutes in at 1 Hz, one thousandth of the slider (1 → 1.004 Hz) moved the
+phase 2.4 cycles, so turning the knob made the wobble leap about. The FFGL
+build's phase is integrated now (`timing::Phase`: each new instant adds the
+speed times the time since the last), so a repeat draw at the same time adds
+nothing. The OpenFX build keeps `ModPhase( frame time, speed )`, because an
+OpenFX host renders frames alone, out of order, on several threads, and a
+scrubbed frame must be the played one. `--speed`.
+
+**Never `memcmp` a padded struct for a cache key.** `Frame` is 72 bytes with
+two of padding after `aspectComp`, and BeginPass builds it in ProcessOpenGL's
+own stack slot, so those two bytes are whatever the host's calls left there.
+The Area cache compared frames with `memcmp`, saw a different frame every time
+the host's stack moved, and solved the Area law again: up to about 7 ms a frame
+on tiled circles (Circle 8×8 at 1080p). `sameFrame` compares field by field,
+with a `static_assert` on the size, so a new field fails the build until it is
+compared. **A stack-poisoning check must scribble right before
+ProcessOpenGL**, after SetTime and the harness's own GL calls: those run at the
+same depth as the plugin's frame and overwrite it. Scribbled any earlier, the
+GPU driver's calls happened to leave the same bytes every frame and `--cache`
+passed on the old cache; on the software renderer it did not.
+
+**The host's GL state was cleared, not restored.** Every `ffglex::Scoped*`
+clears its binding to 0 on exit, and `FFGLScreenQuad::Initialise` binds and
+then clears the VAO and `GL_ARRAY_BUFFER`, **so InitGL needs the guard too**,
+not only ProcessOpenGL. On a host that keeps its program, textures or vertex
+array bound across the call, they were gone afterwards. And the wipe replaces
+what is under it: with a host's additive blend left on, the wipe was added to
+the host's framebuffer; with its scissor, the picture was clipped; with front
+faces culled, nothing was drawn. `HostGLState` (`GLState.h`), declared before
+every Scoped\* so it is destroyed last, saves and restores the program, the
+active unit, both units' textures, the vertex array and the array buffer, and
+switches blending, depth, culling and scissor off while the wipe draws.
+`--glstate`.
+
+**The constructor touched the disk.** `diag::init` made the log folder (a
+mkdir per level of the path) and appended the build line on the process's
+first constructor. Arena 7.29 deinitialises one instance on another thread
+while it instantiates the next, and deletes the SDK's prototype
+mid-instantiateGL behind a slow constructor. **`diag::init` must not touch the
+disk**: it only notes that logging is wanted, and the folder, the file and the
+build line wait for the first line logged, InitGL's or SetHostInfo's.
+`--construct` spawns a fresh process, because only the process's first
+constructor shows the cost.
+
+**Resolume draws every instant two or more times** (preview, output,
+thumbnails), SetTime repeating the same time. Wipe needs no repeat guard:
+the integrated phase adds nothing at a repeated time, Flip-Flop counts
+arrivals at an end (a repeat at the same position is no arrival), and the Area
+cache hits. verify.sh's repeat step holds a take drawn three times an instant
+to the one drawn once, byte for byte. **Anything new that is stepped per call
+must go on elapsed time, or take the fleet's repeat guard.**
+
+**Flip-Flop never alternates under a transition.** A transition runs Opacity
+from 0 to 1, and the jump back to 0 for the next counts as arriving at the
+other end, so each transition flips twice and every one runs the same way.
+Harmless, and the guide says so; Reverse sets the direction.
+
 ---
 
 ## Shape of the code
@@ -266,15 +390,22 @@ folder. An install to Extra Mixers installs nothing Arena sees.
                             the shader's uniforms. And `Shade`, the wipe
                             shader mirrored in C++ for the OpenFX build.
     source/Wipe.*           the plugin: type, parameters, the two inputs, the
-                            flip-flop, the Area-law cache.
+                            flip-flop, the integrated modulator phase, the
+                            Area-law cache.
+    source/GLState.h        HostGLState: the host's GL state saved on entry,
+                            put back on exit (InitGL and ProcessOpenGL).
     source/ofx/WipeOFX.cpp  the OpenFX transition: clips, params, the timeline
                             clock, pixel marshalling. No wipe arithmetic.
     source/Waveform.*       the frame, the waveform's range, the pixel-to-W
                             factor, the closed-form areas, the solver, and
                             the C++ copy of the Feistel.
     source/Controls.*       0..1 host parameters to pixels, radians, Hz.
-    source/Timing.*         the host clock, the epoch, the modulator's phase.
+    source/Timing.*         the host clock, the epoch (moved when the clock
+                            changes source), the modulator's phase: `ModPhase`
+                            for OpenFX, the integrated `Phase` for FFGL.
     source/Diag.*           a log file, for the shader that will not compile.
+                            Made on the first line logged, never by the
+                            constructor.
     tools/wptest/           the offline harness. Two inputs, a float FBO, and
                             the OpenFX build's shader held to the GPU (--cpu).
     tools/sweep.py          no control is silently dead.
@@ -320,26 +451,30 @@ layer's own fader drives the wipe, which is the right behaviour for a mixer.
 The semantics and the maths are unchanged: 0 is A (the layer below), 1 is B
 (this layer), the ends are the same bitwise branch, and Flip-Flop counts
 arrivals at the layer fader's ends. The shader's uniform keeps the name
-`Position`, which is what the value is to the comparator. Whether the layer's
-*transition* or autopilot also moves it has not been tried on any mixer.
+`Position`, which is what the value is to the comparator. From v0.2.1 it is
+also index 0, which Arena hides (next). A transition drives it by the same
+name: logging builds in Arena 7.29 on macOS saw the layer's fader and a
+transition both reach `Opacity`, at index 4 in v0.2.0 and at index 0 in
+v0.2.1. The picture is unwatched: REST can't show a mixer's picture.
+Windows: WINDOWS_PENDING.
 
-**Index 0 is deliberately sacrificial: `Aspect Comp` sits there.** Resolume
-Arena 7.27.1 does not expose a mixer's first parameter — measured on genlock,
-whose Key Source (id 0) is absent from Arena's mixer panel and REST JSON and so
-is stuck at its default. Why is not known. Wipe was built with `Pattern` at
-index 0, which in Resolume would have left every wipe a horizontal one. So the
-parameter at index 0 must be one whose default is the right value if nobody
-can ever change it: `Aspect Comp`, on, which keeps a circle round and a box
-square — the ellipse it turns off is a curiosity, not a working setting. It
-moved from the end of the Pattern group to the front; every other control
-kept its relative order, and the IDs were renumbered, which is harmless for a
-plugin that had never been released (nothing persisted them). `wptest --names`
-and `verify.sh`'s oxbow step assert the declaration. **Arena must confirm
-which parameter it hides**: both checks read what the plugin declares, and the
-declaration was right on genlock too. If Arena turns out to hide something
-other than id 0, the fix is still only what is declared first. (Arena did
-confirm it, on Wipe, 2026-09-23: its mixer panel shows 25 of the 26 declared
-parameters, and the missing one is Aspect Comp.)
+**Index 0 is the fader, `Opacity` (v0.2.1).** Arena does not expose a mixer's
+first parameter — measured on genlock, whose Key Source (id 0) was absent from
+Arena's mixer panel and REST JSON, and on Wipe (below). Wipe was built with
+`Pattern` at index 0, which in Resolume would have left every wipe a
+horizontal one, so v0.1.0 put `Aspect Comp` there, on, as the control whose
+default is right if nobody can ever change it. Arena left it alone (a logging
+build in Arena 7.29 on macOS saw it written once at load and never again), but
+nobody could turn it off. The fader is the one control that may stay hidden,
+because Arena drives it by name, so v0.2.1 moves the Fader group (Opacity,
+Law) to ids 0-1; every other control keeps its relative order, now from id 2.
+Renumbering is harmless for saved work, because Arena keys saved values by
+name. `wptest --names` pins the order by literal id, `--host` sets index 0 by
+index (a layout check, not something Arena does), and `verify.sh`'s oxbow step
+asserts `[ 0] Opacity`. Arena 7.29 on macOS hides index 0, lists the other 25
+from Law, and drives `Opacity` there from the layer's fader and a transition
+(Windows: WINDOWS_PENDING). Aspect Comp is now reachable in Resolume (listed on macOS,
+and it reads back what REST sets), so the ellipse is a setting there too.
 
 **Reverse mirrors W within its range**, `wMin + wMax − W`, rather than
 swapping A and B: a reversed box *closes* on A rather than opening on B, and a
@@ -370,7 +505,10 @@ coordinate does not wobble its edge, it only shifts it.
 
 **No presets.** Twenty-one controls in five groups did not seem to need one,
 and the preset machinery is the fleet's largest source of host-behaviour
-assumptions. It can be added later without moving anything.
+assumptions. It can be added later without moving anything. **No Arena
+presets in v0.2.1 either**, where the fleet's effects gain them: the preset kit
+(`~/Projects/infrastructure/stoatworks-backend/resolume-presets`) cannot yet
+list or check a mixer's presets in Arena, so this release ships none.
 
 ---
 
@@ -388,7 +526,7 @@ REST API on 2026-09-23, and its own log read back. What that established about
 | Both inputs arrive **padded** (1280×720 of 1280×768) | Nothing: one MaxUV per input was already the design, and `--mixer` checks it |
 | `SetTime` **every frame, in milliseconds**; `SetBeatInfo` every frame | Nothing: the clock already votes its unit; `--pipe` drives milliseconds like Arena |
 | A parameter named **`Opacity` is bound to the layer's opacity fader**; REST writes to the mixer's own are overridden | The fader was renamed `Position` → `Opacity` |
-| **The mixer's first parameter is not exposed** (genlock's Key Source, id 0) | `Aspect Comp`, default on, moved to index 0 |
+| **The mixer's first parameter is not exposed** (genlock's Key Source, id 0) | v0.1.0: `Aspect Comp`, default on, moved to index 0, where nobody could reach it. v0.2.1: `Opacity`, the one control that may stay hidden |
 | No one-input call observed while the layer below was cleared and refilled | The guards stay; not proven never |
 | No mixer frame can be grabbed over REST | Nothing claims a picture inside Resolume |
 
@@ -417,14 +555,30 @@ back from the plugin's own diag log, as genlock was.
   of 0.2 to the mixer's own `Opacity` was overridden (read back 1.0, the
   layer's). As designed.
 - **Other parameters take REST writes.** Pattern = Circle took.
-- **Index 0 is hidden, and it is Aspect Comp.** The mixer panel exposes 25 of
+- **Index 0 is hidden, and it was Aspect Comp.** The mixer panel exposes 25 of
   the 26 declared parameters; the missing one is Aspect Comp, id 0. Second
-  mixer to show Arena hiding a mixer's first parameter, after genlock, and
-  parking Aspect Comp there worked.
+  mixer to show Arena hiding a mixer's first parameter, after genlock. Hiding
+  Aspect Comp there was what v0.1.0 planned, but it left nobody able to turn
+  it off: v0.2.1 puts Opacity there (see "Decisions").
 - **Not established:** no frame of the mixer's output was captured (Arena's
   REST does not serve a mixer's picture), so a correct render in Resolume is
-  not claimed. Whether a layer transition or the autopilot drives `Opacity`,
-  and whether Arena ever calls a mixer with one input, remain open.
+  not claimed. A transition wasn't checked in this session (it was later, on
+  the Mac: next), and whether Arena ever calls a mixer with one input remains
+  open.
+
+**v0.2.1 in Arena 7.29 on macOS, through its REST API and logging builds:**
+SW Wipe is listed among the layer blend modes, and selecting it lists 25
+controls, starting with Law. Opacity (index 0) is hidden, as Arena hides a
+mixer's first parameter. Aspect Comp is listed and reachable. Pattern and
+Aspect Comp take the values set and read them back. Temporary builds that
+logged every value Arena wrote (2026-11-29) showed the layer's opacity fader
+and a 3 s SW Wipe transition both reaching Opacity; in v0.2.0 the same reached
+Opacity at index 4, while Aspect Comp at index 0 was written once at load and
+never again. **Not checked:** the picture. Nobody has watched it, and REST
+can't serve a mixer's picture. On Windows: WINDOWS_PENDING.
+Beyond that, what has run is the harness and verify.sh: `oxbow probe` reads SW Wipe, WP01,
+a MIXER with two inputs, parameter 0 Opacity, and ofxprobe loads the OpenFX
+bundle with the Transition and General contexts and renders it (below).
 
 ---
 
@@ -447,6 +601,20 @@ advances as the clock says; Flip-Flop alternates bitwise; all 21 controls
 change the picture; the build is universal, exports `plugMain`, ad-hoc signs
 and probes as `SW Wipe / WP01 / mixer / inputs 2..2`.
 
+**Added for v0.2.1, same machine, `tools/verify.sh` green:** the 16 suites
+(ctest has all 16, and CI runs ctest), 13 of them again on Apple's software
+renderer, the repeat step, and the oxbow step now reading parameter 0 as
+**Opacity**. Index 0 set by index is the wipe at that position, bitwise; the
+clock joins Arena's milliseconds with no jump; Mod Speed turned ten minutes in
+moves the phase by one frame's worth; a dirty host's GL state comes back
+whole, with the same picture; the first constructor takes under 1 ms and
+makes no folder; the Area law solves once over nine identical frames; and a
+take drawn three times an instant is the one drawn once, byte for byte. The
+openfx step passes in ofxprobe: it loads with the Transition and General
+contexts, renders a Transition half-way, Transition 0, 0.5 and 1 are three
+different pictures, and the General context with no frame rate runs the
+modulator at 24 fps.
+
 **The render cost**, `wptest --bench`, 120 frames after a 20-frame warm-up,
 `glFinish` both sides, the matrix pattern with softness, border and
 modulation on (the most arithmetic per pixel):
@@ -463,15 +631,26 @@ round trip costs to observe; take the ceiling, not the mean. The Area-law
 solve, on the CPU, per frame in which something changed: under 0.06 ms for
 any single pattern, 2.8 ms for a box at Multiple 8×8 and 7.8 ms for a circle on
 a quiet machine — 6.9 and 16.9 ms in a verify run taken while seven other
-plugin builds were loading the CPU. Take the ceiling.
+plugin builds were loading the CPU. Take the ceiling. Until v0.2.1 a host
+could pay that every frame, not only on a change: the cache compared padding
+bytes the host's stack had left (see the trap "Never `memcmp` a padded
+struct").
 
 **Assumed, or not yet done:**
 
-- **Never loaded into Resolume on macOS.** On Windows it was probed by hand in
-  Arena 7.27.1 (above): loading, Blend Mode, the `Opacity` binding and the
-  hidden index 0 are measured on Wipe. Still inferred from genlock only: that
-  both inputs arrive padded and that the modulator travels on Arena's
-  millisecond clock. No mixer's picture has been looked at inside Resolume.
+- **On macOS, only Arena 7.29's REST listing and logging builds (v0.2.1).** On Windows v0.1.0 was
+  probed by hand in Arena 7.27.1 (above): loading, Blend Mode, the `Opacity`
+  binding and the hidden index 0 are measured on Wipe. Still inferred from
+  genlock only: that both inputs arrive padded and that the modulator travels
+  on Arena's millisecond clock. No mixer's picture has been looked at inside
+  Resolume.
+- **v0.2.1 in Arena: listed and driven, never watched.** On macOS Arena 7.29
+  lists it as a blend mode with Opacity hidden and 25 controls from Law, and
+  Pattern and Aspect Comp read back what REST sets; logging builds saw the
+  layer's fader and a transition reach Opacity. The integrated Mod Speed, the
+  clock rebase, the Area cache, `HostGLState` and the quiet constructor are
+  proven by the harness against what Arena does, not watched in it, and nobody
+  has watched the wipe the fader or a transition makes. Windows: WINDOWS_PENDING.
 - **The checks have held on one other rasteriser only.** The tolerances are
   derived and the "would this hold" list above is argued. On CI's GPU-less
   macOS runner every suite passes, once `--area` allowed for the GL spec's
@@ -497,8 +676,11 @@ plugin builds were loading the CPU. Take the ceiling.
 
 1. ~~Does Resolume bind `Opacity`?~~ **Yes, answered on genlock and then on
    Wipe itself** (2026-09-23): the layer's opacity 0.3/0.7/1.0 read back as
-   Wipe's `Opacity`, and a write to the mixer's own was overridden. Still open:
-   whether a layer transition or autopilot moves it too.
+   Wipe's `Opacity`, and a write to the mixer's own was overridden. A
+   transition drives it too, by name: at index 4 in v0.2.0 and at index 0 in
+   v0.2.1 (logging builds, Arena 7.29 on macOS, 2026-11-29; Windows
+   WINDOWS_PENDING). Still open: the picture a transition makes, which nobody
+   has watched, and whether the autopilot moves it.
 2. **Should there be a wipe limit?** A control that stops the wipe short at
    full fader — a split-screen or a spotlight — is what `Size` would have
    been if it overrode the Opacity-1 end stop. It would break `--ends` for
@@ -509,7 +691,8 @@ plugin builds were loading the CPU. Take the ceiling.
 4. ~~Does a mixer get `SetTime`?~~ **Yes, answered on genlock**: every frame,
    in milliseconds since Arena started. `timing::Clock` votes the unit and
    works frame-relative, so `Mod Speed` should travel in Resolume; not yet
-   seen on Wipe.
+   seen on Wipe. From v0.2.1 `--clock` drives the vote from Arena's measured
+   offset, and the switch to the host's clock no longer jumps the phase.
 5. **Is the Area-law solve fast enough on a slow CPU at Multiple 8×8?** 7.8 ms
    here on the render thread; a table per (pattern, multiples) would remove
    it, at the cost of the closed form.
@@ -542,9 +725,10 @@ the comparator fails it (run 2026-09-24). The one escape is the backtick around
 Controls.cpp (every `...FromParam`, float32-rounded as the plugin's floats are),
 Waveform.cpp (`Derive`, `EdgeLevel`, and the whole Area law: half-plane,
 polygon, disc and wedge clipping, the lattice preparation, the adaptive Simpson
-band integral and the 60-step bisection) and Timing.cpp's `ModPhase`.
-`demo/plugin.js` carries `ProcessOpenGL`'s Flip-Flop state machine and area
-cache and sets every uniform the plugin sets. A self-consistency run of the port
+band integral and the 60-step bisection) and Timing.cpp's `ModPhase` and,
+from v0.2.1, `Phase`. `demo/plugin.js` carries `ProcessOpenGL`'s Flip-Flop
+state machine, integrated modulator phase and area cache and sets every
+uniform the plugin sets. A self-consistency run of the port
 in Node (every pattern, 1×1 / 3×2 / 8×8, softness 0 / 32 / 64 px, both
 directions) puts `SoftArea(AreaLevel(p))` within 6e-11 of p, except the hard
 matrix, which is quantised to one cell of 576 as the C++ is. That is the port
@@ -564,12 +748,14 @@ the plugin.
   inspector. Defaults: A colour bars, B the geometry card. Done in the page, not
   the kit, because this is the first mixer; a second one is the moment to teach
   the kit two inputs.
-- **Opacity is a slider**, in the Fader group where the plugin declares it. In
-  Arena it is the layer's opacity fader and the mixer's own control is
-  overridden; the banner and the disclosure say so. There is no auto-fader —
+- **Opacity is a slider**, first, in the Fader group, where the plugin declares
+  it from v0.2.1. In Arena it is the mixer's hidden index 0, driven by the
+  layer's opacity fader or a transition, and the mixer's own control is not
+  shown; the hint and the disclosure say so. There is no auto-fader —
   Resolume's transitions are the host's, not the plugin's.
-- **Aspect Comp is shown**, although Arena hides a mixer's parameter 0: a
-  browser does not, and hiding it would be inventing a host behaviour.
+- **Opacity is shown**, although Arena hides a mixer's parameter 0: a browser
+  does not, and hiding it would be inventing a host behaviour. (Until v0.2.1
+  this was Aspect Comp's entry.)
 - **Multiple H / V are dropdowns** of 1..8 (FF_TYPE_INTEGER; the kit has no
   integer control — galvo's answer).
 - **Both MaxUVs are 1**: the page's textures are unpadded, so the per-input
@@ -588,9 +774,13 @@ the plugin.
   chose and the B area read back out of the plugin's own `SoftArea` at that
   level — so Edge law visibly gives an area that is not the fader and Area law
   one that is. The plugin draws no such thing; the disclosure says so.
-- **The clock** is the page's, in seconds, straight into `ModPhase`. The plugin's
-  unit detection (Resolume sends milliseconds) and frame-relative epoch are host
-  plumbing and are not exercised.
+- **The clock** is the page's, in seconds, and from v0.2.1 the modulator's
+  phase is integrated over it by the port of `Phase`, as the plugin integrates
+  it, so turning Mod Speed changes the rate, not the phase. Restart sends the
+  page's clock back to 0, which Resolume's never does, so the page starts the
+  phase over there, as a fresh instance would. The plugin's unit detection
+  (Resolume sends milliseconds), frame-relative epoch and its rebase at the
+  clock switch are host plumbing and are not exercised.
 - **Absent:** the About block (a web page has links of its own). Wipe has no
   audio path, so nothing is missing for want of one.
 - **Presets** are only combinations of the plugin's own parameters.
@@ -659,7 +849,11 @@ multi-threaded `OFX::ImageProcessor`.
 - **The modulator's phase is `seconds × Mod Speed`**, seconds being the
   frame's time over the frame rate -- the output clip's, else either input's,
   else the effect's, each read caught, else **24**, Resolve's default timeline
-  rate (`framesPerSecond`). The FFGL phase runs from the first frame drawn.
+  rate (`framesPerSecond`). The FFGL phase runs from the first frame drawn,
+  and from v0.2.1 is integrated over the host's time (`timing::Phase`), so
+  turning Mod Speed live changes the rate and not the phase. A frame rendered
+  alone cannot be integrated, so this build keeps the product, and a scrubbed
+  frame is the played one.
   Frame N rendered alone, after 0..N−1, and after later frames is
   byte-identical.
 - **The Area law is solved every render**, never cached: a cache is mutable
@@ -681,8 +875,11 @@ multi-threaded `OFX::ImageProcessor`.
   `multipleH`, `multipleV`, `aspectComp`, `reverse`) plus the mandated
   `Transition`. They are permanent: saved projects name them. The border
   colour is one RGB param where FFGL declares three. Groups and order are the
-  FFGL build's; Aspect Comp is visible (only Arena hides a mixer's first
-  parameter). Tiles are declined: the waveform and the Area level belong to the
+  FFGL build's as they were until v0.2.0, **Pattern first**: from v0.2.1 the
+  FFGL build puts the Fader group first because Arena hides a mixer's index
+  0, and no OpenFX host does anything of the kind, so this build keeps its
+  order (`Transition` is in the Fader group, after Pattern). Aspect Comp is
+  visible. Tiles are declined: the waveform and the Area level belong to the
   whole picture.
 
 **Verified (2026-10-03, Apple M4 Max, macOS 26.4.1):**

@@ -1,14 +1,17 @@
 # Wipe
 
 > **AI-assisted project.** This codebase was created with [Claude](https://claude.com/claude-code)
-> (Anthropic), directed and reviewed by a human author. It has **never been loaded into
-> Resolume on macOS**. On Windows, a build of v0.1.0 loads in Resolume Arena 7.27.1, turns
+> (Anthropic), directed and reviewed by a human author. On macOS, Resolume Arena 7.29 lists
+> v0.2.1 as a blend mode with its controls, and test builds that logged every value Arena wrote
+> showed the layer's opacity fader and a transition both reaching its Opacity, but nobody has
+> watched its picture there. On Windows, a build of v0.1.0 loads in Resolume Arena 7.27.1, turns
 > up as a layer's Blend Mode and follows the layer's opacity fader, on software rendering, but
 > nobody has captured a frame of its picture inside Resolume yet. Everything else is measured
 > by an offline harness that drives the plugin class itself in a headless GL context, with
 > **two** inputs at two different resolutions, and checks each claim against a closed form: a
 > hard edge lands on its column **bitwise**, and a circle's soft edge widens towards its centre
-> as the parabola predicts. The OpenFX build, a **transition**, works on the Edit page of
+> as the parabola predicts. v0.2.1 on Windows:
+> WINDOWS_PENDING. The OpenFX build, a **transition**, works on the Edit page of
 > **DaVinci Resolve 21.1** (checked by the lead, 2026-10-03) and hasn't been tried in Vegas, Nuke
 > or Natron. The numbers are under [Status](#status). Check it in your own rig before you trust
 > it in a show.
@@ -132,19 +135,23 @@ the plugin, and
 
 ## The controls
 
-**Pattern**: Aspect Comp, Pattern, Reverse, Flip-Flop (reverse on alternate
-transitions: A box-wipes in, then B box-wipes in). Aspect Comp is first on
-purpose. Resolume Arena doesn't show a mixer's first parameter (measured on
-genlock, and confirmed on Wipe), so index 0 holds the one control whose
-default (on, for a round circle) is right if nobody can ever reach it.
-
 **Fader**: Opacity, and Law. **Opacity is the fader**: 0 is A, the layer below,
-and 1 is B, this layer. It's called Opacity on purpose, because Resolume binds a
-mixer parameter of that name to the **layer's opacity fader** (measured on
-genlock and on Wipe), so the layer's own fader drives the wipe and the Opacity
-slider in the mixer's panel is overridden. *Edge* is what the hardware did: the level is
-linear in the fader. *Area* chooses the level so that the B area is exactly
-the fader, solved in closed form for every pattern.
+and 1 is B, this layer. From v0.2.1 it's the first parameter, on purpose:
+Resolume Arena doesn't show a mixer's first parameter (measured on genlock, and
+confirmed on Wipe), so whatever sits there can't be reached, and the fader is
+the one control that can stay hidden. It's called Opacity on purpose too, and
+the name is what matters: Resolume drives a mixer parameter of that name from
+the **layer's opacity fader** (measured on genlock and on Wipe) and from a
+transition (measured on Wipe in Arena 7.29 on macOS), wherever it sits. So the
+layer's own fader, or a transition, drives the wipe, and there's no Opacity
+slider of the mixer's own to set. *Edge* is what the
+hardware did: the level is linear in the fader. *Area* chooses the level so
+that the B area is exactly the fader, solved in closed form for every pattern.
+
+**Pattern**: Aspect Comp, Pattern, Reverse, Flip-Flop (reverse on alternate
+transitions: A box-wipes in, then B box-wipes in). Until v0.2.0 Aspect Comp
+was first, where Resolume hid it; it now shows in Resolume's panel like every
+control but Opacity.
 
 **Edge**: Softness, Border Width, Border Softness, all in pixels on the
 horizontal ramp (every other pattern's width follows its slope from there),
@@ -208,7 +215,9 @@ keyframe `Transition` like any other control.
 - **The modulator runs on the timeline.** Mod Speed's phase is the frame's
   time × the speed, so any frame renders on its own and scrubbing shows the
   wobble where playback would. In Resolume the phase runs from the first frame
-  the mixer drew, the only clock a live mixer has. **Resolve's Fusion page
+  the mixer drew, the only clock a live mixer has, and from v0.2.1 it adds up
+  the speed frame by frame, so turning Mod Speed live changes the speed
+  smoothly, which a frame rendered on its own can't do. **Resolve's Fusion page
   reports the frame rate on the effect but not on its clips; Mod Speed reads
   the effect's, and assumes 24 fps only where a host reports none.**
 - **The Area law is solved every frame** rather than cached between frames;
@@ -224,8 +233,9 @@ keyframe `Transition` like any other control.
   folds in the clip's pixel aspect, so a circle on an anamorphic format is
   round on the display.
 - **The border colour is one colour control**, where FFGL declares Border Red,
-  Green and Blue. **Aspect Comp is visible**, since only Resolume hides a
-  mixer's first parameter.
+  Green and Blue. **The Pattern group comes first**, then Fader: from v0.2.1
+  the Resolume build puts Fader first, because Resolume hides a mixer's
+  first parameter, and no OpenFX host does.
 - Wipe has no audio path and no beat sync, so nothing else is missing.
 
 **In DaVinci Resolve 21.1** (Studio, macOS; checked by the lead, 2026-10-03,
@@ -283,6 +293,14 @@ different sizes, with different hardware padding, rendered to a third size.
     ./build/wptest --border                 so does the border's
     ./build/wptest --modulation             the wobble is the stated sine, and it travels
     ./build/wptest --flipflop               alternate transitions reverse
+    ./build/wptest --names                  no long or repeated names; parameter 0 is Opacity, the order pinned
+    ./build/wptest --host                   parameter 0 set by index IS the fader (a layout check)
+    ./build/wptest --clock                  Resolume's clock in ms and in s, left to the vote: no jump
+    ./build/wptest --speed                  turning Mod Speed changes the speed, not where the wobble is
+    ./build/wptest --glstate                the host's GL state handed back; a dirty host gets the same picture
+    ./build/wptest --construct              the first constructor is quick and touches no disk
+    ./build/wptest --cache                  the Area law is solved when something changed, not every frame
+    ./build/wptest --pipe --repeat 3 ...    any take drawn three times an instant, as Resolume draws
     ./build/wptest --cpu                    the OpenFX build's C++ shader against the GLSL, pixel for pixel
     ./build/wptest --cpu-bench              the OpenFX build's CPU render at 1080p
     ./build/wptest --bench                  720p through 4K
@@ -290,19 +308,55 @@ different sizes, with different hardware padding, rendered to a third size.
     python3 tools/sweep.py                  no control is silently dead
     tools/verify.sh                         all of it, on a fresh universal build
 
-Every check runs at **two rasters**, 640×360 and 320×180, and every tolerance
+Every pixel check runs at **two rasters**, 640×360 and 320×180 (`--glstate` and
+`--cache` at 320×180), and every tolerance
 comes from something physical (one pixel, one float ULP through the
 comparator, the curvature of a parabola) rather than from whatever number this
-machine happened to print first. Each check carries a **negative control**: something it
-must be able to reject, run every time. [AGENTS.md](AGENTS.md) lists every
+machine happened to print first. Each pixel check carries a **negative control**: something it
+must be able to reject, run every time. `tools/verify.sh` also draws a moving
+take once and three times an instant, as Resolume draws its preview, output
+and thumbnails, and requires the same bytes. [AGENTS.md](AGENTS.md) lists every
 number and where it comes from.
 
 ## Status
 
-**v0.2.0, and still early days.** v0.2.0 adds the OpenFX build; the Resolume
-build's output is unchanged. Verified by measurement on an Apple M4 Max, macOS
-26.4.1, 2026-09-23 (the OpenFX rows 2026-10-03 and 04), at 640×360 **and**
-320×180 unless stated:
+**v0.2.1, and still early days.** v0.2.0 added the OpenFX build. v0.2.1 fixes
+the Resolume build:
+
+- **Aspect Comp can be reached in Resolume.** Arena hides a mixer's first
+  parameter, and in v0.2.0 that was Aspect Comp, so nobody could turn it off.
+  The wipe itself worked: Arena drives the control named Opacity, from the
+  layer's fader and from transitions, wherever it sits. Opacity is now the
+  first parameter, the one control that can stay hidden: the Fader group
+  (Opacity and Law) moves to the front, and everything else keeps its order.
+  Arena keys saved values by name, so compositions saved with an older
+  version load the same. Aspect Comp now shows in Resolume's panel (Arena
+  7.29 on macOS lists it and takes a value), and test builds in the same Arena
+  saw the layer's opacity fader and a transition reach Opacity. Nobody has
+  watched the picture there. Windows: WINDOWS_PENDING.
+- **Turning Mod Speed while the wobble runs changes its speed smoothly.**
+  Before, the edge jumped: ten minutes in, a small turn of the knob moved the
+  wobble by whole cycles. The OpenFX build keeps its phase as speed × time, so
+  it can still be scrubbed.
+- **The wobble no longer jumps a few frames after the mixer starts**, at the
+  moment it switches to Resolume's clock. It used to leap to Resolume's own
+  count of time since launch (88,113 s, a minute after Arena started).
+- **Area law no longer solves again every frame when nothing changed.** Its
+  cache compared two bytes of padding the host left on the stack, so it almost
+  never hit. That saves up to about 7 ms a frame on tiled circles (Circle
+  8 × 8 at 1080p).
+- **It gives Resolume's graphics state back as it found it**, and draws
+  correctly whatever the host leaves switched on (blending, a scissor, face
+  culling). Adding it does no disk work: the log folder is made with the first
+  line logged.
+- **Flip-Flop doesn't alternate under a transition.** Each transition runs the
+  fader from 0 to 1, and the jump back to 0 for the next counts as arriving at
+  an end, so every transition runs the same way. Harmless; set the direction
+  with Reverse.
+
+Verified by measurement on an Apple M4 Max, macOS 26.4.1, 2026-09-23 (the
+OpenFX rows 2026-10-03 and 04, and the rows marked v0.2.1 on this release's
+code), at 640×360 **and** 320×180 unless stated:
 
 | Check | Result |
 | --- | --- |
@@ -317,10 +371,19 @@ build's output is unchanged. Verified by measurement on an Apple M4 Max, macOS
 | Border | **12 red columns** from column 320, contiguous; soft, the red integrates to **12.0000 px**; on the circle 31.801 and 14.938 px at two radii against 31.800 and 14.938 |
 | Modulation | amplitude **16.0000 px** of 16, RMS residual from a sine **0.0000 px**, and a quarter second at 1 Hz moves the phase by exactly −π/2 |
 | Flip-Flop | four transitions in a row alternate the box bitwise; the first arrival at an end counts for nothing |
+| Parameter 0, set by index | v0.2.1: parameter 0 set **by index**, 0 to 1 in tenths, is the wipe at that Opacity **bitwise**, all A at 0 and all B at 1, in both laws: a layout check that index 0 is the fader, for any host that drives a mixer's first parameter by index (Arena doesn't; it drives Opacity by name). Run against v0.2.0's order, the check reports the wipe standing still half way while the circle goes elliptical below 0.5: that's the harness setting Aspect Comp by index, not something Arena did |
+| Parameter order | v0.2.1: Opacity first (default 0.5), then Law, then everything else in its old order, pinned by literal id; no name over 16 characters, none used twice |
+| Resolume's clock | v0.2.1: left to the plugin to work out, in milliseconds from 88,113,550 (Arena on a Mac a minute after launch) and in seconds: no step over 0.25 s and no jump at the switch, and from then on it follows the host's clock to 1e-9 s |
+| Mod Speed turned while running | v0.2.1: ten minutes in, 1 → 1.004 Hz moves the wobble by one frame's worth at the new speed, to 1e-9 cycles; v0.2.0's speed × time moved it **2.4 cycles** |
+| Area-law cache | v0.2.1: **one** solve over nine identical frames with the stack scribbled before each; moving the fader solves again |
+| GL state | v0.2.1: a host with its own program, textures and vertex array bound, unit 3 active, and blending, a scissor and face culling left on gets every piece of its state back after InitGL and after each frame, and the same picture as a clean host |
+| Constructor | v0.2.1: the process's first constructor takes under 1 ms and makes no log folder, under a plain path and one a shell would have to quote; the first line logged makes it |
+| Repeated draws | v0.2.1: a 40-frame take (Flip-Flop, Area law, the fader crossing both ends, Mod Speed ramping) drawn three times an instant, as Resolume draws its preview, output and thumbnails, is **byte-identical** to it drawn once; the same take at 20 fps differs |
 | Mutation test | one character of the shipped GLSL (the comparator's 0.5 → 0.6) fails **five** checks; the circle built from \|H\|+\|V\| fails `--softness`; one MaxUV for both inputs fails `--mixer` |
 | No dead controls | all **21** sweepable of the 26 parameters change the picture; the other five are the About block |
 | macOS binary | universal (`x86_64 arm64`), exports `plugMain`, ad-hoc signs |
-| Host metadata | `oxbow probe` reads **SW Wipe / WP01 / mixer / inputs 2..2**, parameter 0 **Aspect Comp** |
+| Host metadata | `oxbow probe` reads **SW Wipe / WP01 / mixer / inputs 2..2**, parameter 0 **Opacity** (v0.2.0: Aspect Comp) |
+| Resolume Arena 7.29, macOS, through its REST API and logging builds (v0.2.1) | listed among the layer blend modes; selecting it lists **25** controls starting with Law; Opacity (parameter 0) hidden, as Arena hides a mixer's first parameter; Aspect Comp listed; Pattern and Aspect Comp read back the values set. Test builds that logged every value Arena wrote: the layer's opacity fader and a 3 s SW Wipe transition reached Opacity; in v0.2.0 they reached Opacity at index 4, and Aspect Comp at index 0 was never written after load. The picture isn't checked: REST can't show a mixer's picture |
 | Render cost | **0.03 ms/frame at 720p, 0.04 at 1080p, 0.12 at 4K** (0.7% of a 60 fps frame), worst of several runs. Area law adds a CPU solve on the frames where something changed: under 0.06 ms for any single pattern, **2.8 ms for a box at Multiple 8×8 and 7.8 ms for a circle** on a quiet machine (6.9 and 16.9 with other builds loading the CPU) |
 | OpenFX: the C++ shader against the GLSL | `wptest --cpu`, eight settings covering every pattern, both laws, soft edge, border, positioner, rotation, aspect, Aspect Comp, Reverse, both Multiples and the modulator, six fader positions each, two rasters — 13,824,000 pixels: **65 differ by 1/255, none by more**, worst float difference 1.8e-5. On Apple's software renderer, which CI gets, it passes too, with every disagreement inside the GL spec's allowance for the picture coordinate or that renderer's own measured `sin` (1.1e-3 off). Negative controls: the CPU's edge moved one pixel fails **exactly one column**; one character changed in the C++ copy fails the four soft-edge settings |
 | OpenFX through a Transition host | `Wipe.ofx` in a test host's Transition context against the FFGL plugin's GPU render, same cards, 8-bit: 18 renders across eight settings — **52 of 4,147,200 pixels differ, worst 1/255**; the same in float depth. Transition 0 and 1 are the two clips **bitwise**, rendered or passed through by isIdentity. A Box against the FFGL Circle (the control) differs on 68,212 px |
@@ -331,9 +394,20 @@ build's output is unchanged. Verified by measurement on an Apple M4 Max, macOS
 
 Run `tools/verify.sh` before you believe any of it.
 
+**macOS, v0.2.1 in Resolume Arena 7.29**, through its REST API: SW Wipe is
+listed among the layer blend modes, and selecting it lists 25 controls,
+starting with Law. Opacity (parameter 0) is hidden, as Arena hides a mixer's
+first parameter. Aspect Comp is listed and can be reached. Pattern and Aspect
+Comp take the values set and read them back. Temporary builds that logged
+every value Arena wrote (2026-11-29) showed the layer's opacity fader and a
+3 s SW Wipe transition both reaching Opacity. In v0.2.0 the same reached
+Opacity at index 4, while Aspect Comp at index 0 was written once at load and
+never again. What isn't checked: the picture. Nobody has watched it in Arena,
+and Arena's REST API can't show a mixer's picture.
+
 **Windows, in Resolume Arena 7.27.1** (win-lab, Mesa llvmpipe, no GPU,
-2026-09-23). The fleet's Arena gate can't gate a mixer, so a CI build of this
-source was probed by hand over Arena's REST API and the plugin's own log, as
+2026-09-23). The fleet's Arena gate can't gate a mixer, so a CI build of v0.1.0
+was probed by hand over Arena's REST API and the plugin's own log, as
 genlock was. It loads from **Extra Effects**; Arena's log registers it as
 `'SW Wipe' uid: WP01 category: 2` beside Resolume's own blend modes, and it is
 offered in every layer's **Blend Mode** list. Set as layer 3's blend mode over a
@@ -343,21 +417,24 @@ either log. Setting the **layer's** opacity to 0.3, 0.7 and 1.0 read back as the
 mixer's `Opacity` 0.3, 0.7 and 1.0, and a write of 0.2 to the mixer's own
 Opacity was overridden (it read back 1.0, the layer's): the layer's fader drives
 the wipe, as designed. Writing Pattern = Circle over REST took. The mixer panel
-shows **25 of the 26** declared parameters, and the one missing is **Aspect
-Comp, index 0**: Arena hides a mixer's first parameter, as it hid genlock's, and
-parking Aspect Comp there worked. No frame of the mixer's output was captured
+showed **25 of the 26** declared parameters, and the one missing was **Aspect
+Comp, then index 0**: Arena hides a mixer's first parameter, as it hid
+genlock's, so Aspect Comp couldn't be reached. That's why v0.2.1 puts Opacity
+there instead. No frame of the mixer's output was captured
 (Arena's REST doesn't serve a mixer's picture), so I'm not claiming it renders
-correctly inside Resolume.
+correctly inside Resolume. v0.2.1 on Windows: WINDOWS_PENDING.
 
-**Not done, and it's a long list.** Wipe has **never been loaded into
-Resolume on macOS**, and nobody has looked at its picture inside Resolume on
-either platform. That Arena hands a mixer both inputs **padded** and calls
-`SetTime` **every frame, in milliseconds** (so the modulator will travel) was
-measured on genlock and hasn't been re-checked on Wipe. Whether a layer transition or
-the autopilot moves `Opacity`, and whether Arena ever calls a mixer with one
-input, are still open. CI runs on GitHub and is green: the Windows DLL compiles with MSVC,
-and on the GPU-less macOS runner all nine suites and the control sweep pass on
-Apple's software renderer. `--area` failed there at first: the software
+**Not done, and it's a long list.** On macOS Resolume has only run Wipe under
+its REST API and logging test builds, and nobody has looked at its picture
+inside Resolume on either platform. That Arena hands a mixer both inputs
+**padded** and calls `SetTime` **every frame, in milliseconds** (so the
+modulator will travel) was measured on genlock and hasn't been re-checked on
+Wipe. A transition drives `Opacity` in Arena 7.29 on macOS, but nobody has
+watched the wipe it makes. Whether the autopilot moves `Opacity`, or Arena
+ever calls a mixer with one input, is still open. CI runs on GitHub and was green on v0.2.0: the Windows DLL
+compiles with MSVC, and on the GPU-less macOS runner the suites and the control
+sweep pass on Apple's software renderer. v0.2.1 has sixteen suites, and CI runs
+them all. `--area` failed there at first: the software
 renderer interpolates picture coordinates only to the GL spec's 1 part in
 10^5, which is 2.3 px of area on a 640×360 vertical wipe, and the check had
 allowed one pixel. The check was wrong rather than the plugin, so its tolerance
