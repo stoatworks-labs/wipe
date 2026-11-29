@@ -16,7 +16,15 @@
 #                 every pattern, the edge where Edge law puts it, the B
 #                 area where Area law puts it, the soft edge and the border
 #                 following the waveform's slope, the modulator's sine, and
-#                 the flip-flop
+#                 the flip-flop; index 0, set by index, is the fader (--host,
+#                 a layout check); and the host's habits: its clock
+#                 undeclared and in ms (--clock),
+#                 Mod Speed turned while it runs (--speed), a dirty GL context
+#                 (--glstate), a constructor on a deadline (--construct), and
+#                 the Area law's cache (--cache)
+#   repeat        a moving take drawn once and three times per host instant,
+#                 as Resolume draws preview, output and thumbnails: the same
+#                 bytes, or something is stepped per call
 #   cpu           (one of the suites) the OpenFX build's C++ copy of the
 #                 wipe shader, Pass.cpp's Shade, against the GLSL pixel for
 #                 pixel: the mirror cannot drift without failing here
@@ -223,9 +231,54 @@ fi
 WPTEST="$BUILD/wptest"
 
 step "suites"
-for t in names mixer ends edge area softness border modulation flipflop cpu; do
+for t in names mixer ends edge area softness border modulation flipflop host clock speed glstate construct cache cpu; do
 	if "$WPTEST" --$t >/dev/null 2>&1; then pass "wptest --$t"; else fail "wptest --$t"; fi
 done
+
+#---------------------------------------------------------------------------
+# Resolume draws each instant two or more times -- preview, output,
+# thumbnails -- with SetTime repeating the same time. Anything stepped per
+# CALL rather than per elapsed time (the modulator's integrated phase here,
+# the flip-flop's memory, the Area law's cache) would run three times fast
+# under that. A take with the fader crossing both ends under Flip-Flop, Area
+# law, and Mod Speed ramping is rendered through --pipe once per instant and
+# three times per instant: the bytes must match. The negative control is the
+# same take at a third of the frame rate, which is what a per-call integrator
+# would see, and must not.
+#---------------------------------------------------------------------------
+step "repeat: once and three times per host instant"
+rtmp=$(mktemp -d)
+cat >"$rtmp/cues.txt" <<'CUES'
+0 Pattern 4
+0 Law 1
+0 Softness 0.2
+0 Border Width 0.1
+0 Mod Amount 0.3
+0 Flip-Flop 1
+0 Opacity 0
+12 Opacity 1
+24 Opacity 0
+36 Opacity 0.6
+0 Mod Speed 0.2
+36 Mod Speed 0.9
+CUES
+rframe=$(( 320 * 180 * 4 ))
+take() { head -c $(( rframe * 40 )) /dev/zero | "$WPTEST" --pipe --size 320x180 --script "$rtmp/cues.txt" "$@" 2>/dev/null; }
+take --repeat 1 >"$rtmp/once.raw"
+take --repeat 3 >"$rtmp/thrice.raw"
+take --repeat 1 --fps 20 >"$rtmp/slow.raw"
+rsize=$(wc -c <"$rtmp/once.raw" | tr -d ' ')
+if [ "$rsize" -eq $(( rframe * 40 )) ] && cmp -s "$rtmp/once.raw" "$rtmp/thrice.raw"; then
+	pass "40 frames drawn once and three times per instant are byte-identical"
+else
+	fail "drawing each instant three times changed the take ($rsize bytes) -- something is stepped per call"
+fi
+if cmp -s "$rtmp/once.raw" "$rtmp/slow.raw"; then
+	fail "negative control: the same take at 20 fps is identical, so the comparison cannot see time"
+else
+	pass "negative control: the same take at 20 fps differs"
+fi
+rm -rf "$rtmp"
 
 #---------------------------------------------------------------------------
 # The same suites on Apple's SOFTWARE renderer, which is what GitHub's
@@ -236,7 +289,7 @@ done
 #---------------------------------------------------------------------------
 step "software renderer"
 if [ "$(uname)" = "Darwin" ]; then
-	for t in mixer ends edge area softness border modulation flipflop cpu; do
+	for t in mixer ends edge area softness border modulation flipflop host speed glstate cache cpu; do
 		if WPTEST_RENDERER=software "$WPTEST" --$t >/dev/null 2>&1; then
 			pass "wptest --$t (software)"
 		else
@@ -321,13 +374,12 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 			*"inputs:      2..2"*) pass "the host is told to give it two inputs" ;;
 			*) fail "wrong input count -- SetMinInputs/SetMaxInputs are separate from the type" ;;
 		esac
-		# Arena does not expose a mixer's parameter 0 (measured on genlock), so
-		# index 0 is sacrificial and must be a control whose default is right
-		# for ever. This reads the declaration; only Arena can say which one it
-		# hides.
+		# Arena hides a mixer's parameter 0, and the fader is the one control
+		# that may stay hidden: Arena drives Opacity by name. This reads the
+		# declaration.
 		case "$out" in
-			*"[ 0] Aspect Comp "*) pass "parameter 0, which Arena hides, is Aspect Comp" ;;
-			*) fail "parameter 0 is not Aspect Comp -- Arena hides a mixer's first parameter" ;;
+			*"[ 0] Opacity "*) pass "parameter 0, which Arena hides, is Opacity" ;;
+			*) fail "parameter 0 is not Opacity -- Arena hides a mixer's first parameter, so only the fader may sit there" ;;
 		esac
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"

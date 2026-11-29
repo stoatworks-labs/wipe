@@ -432,6 +432,34 @@ function positiveMod(value, period) {
 }
 const modPhase = (elapsedSeconds, cyclesPerSecond) => positiveMod(cyclesPerSecond * elapsedSeconds, 1.0);
 
+// Timing.cpp's Phase: the FFGL build's modulator, integrated over the clock.
+// Each call adds the speed times the time since the last one, so turning Mod
+// Speed changes how fast the wobble travels and never where it has got to,
+// and a redraw at the same time (a paused page, a slider moved while paused)
+// adds nothing. While the speed holds still it is modPhase(elapsed, speed).
+class Phase {
+  constructor() {
+    this.reset();
+  }
+
+  reset() {
+    this.cycles = 0.0;
+    this.lastElapsed = 0.0;
+    this.started = false;
+  }
+
+  advance(elapsedSeconds, cyclesPerSecond) {
+    if (!this.started) {
+      this.cycles = modPhase(elapsedSeconds, cyclesPerSecond);
+      this.started = true;
+    } else {
+      this.cycles = positiveMod(this.cycles + cyclesPerSecond * (elapsedSeconds - this.lastElapsed), 1.0);
+    }
+    this.lastElapsed = elapsedSeconds;
+    return this.cycles;
+  }
+}
+
 
 export {
   f32, clamp01, clamp, PX_MAX, MULTIPLE_MAX,
@@ -439,5 +467,5 @@ export {
   LAW_AREA, LAW_COUNT,
   softnessPxFromParam, borderWidthPxFromParam, borderSoftnessPxFromParam, rotationRadiansFromParam,
   aspectFromParam, modAmountPxFromParam, modFrequencyFromParam, modSpeedHzFromParam, multipleFromParam,
-  optionIndex, derive, prepare, edgeLevel, softArea, areaLevel, modPhase,
+  optionIndex, derive, prepare, edgeLevel, softArea, areaLevel, modPhase, Phase,
 };

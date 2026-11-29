@@ -766,9 +766,10 @@ void WipePluginFactory::describeInContext( OFX::ImageEffectDescriptor& desc, OFX
 	// Same names, ranges, defaults and groups as the FFGL build wherever the
 	// control carries over, read from the same HostValues defaults, so the two
 	// panels read alike and one guide covers both. The order is the FFGL
-	// build's too, Aspect Comp first included: there it is first because
-	// Arena hides a mixer's first parameter, and here it costs nothing to keep
-	// one order.
+	// build's as it was until v0.2.0, Aspect Comp first included. From v0.2.1
+	// the FFGL build puts Opacity first, because Arena hides a mixer's first
+	// parameter and the fader is the one control that may stay hidden there;
+	// no OpenFX host hides one, so this build keeps its order.
 	OFX::PageParamDescriptor* page = desc.definePageParam( "Controls" );
 	const wipe::HostValues defaults;
 

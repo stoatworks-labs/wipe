@@ -2,12 +2,12 @@
 
 #include "Controls.h"
 #include "Diag.h"
+#include "GLState.h"
 #include "Pass.h"
 #include "Shaders.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <string>
 
 using namespace ffglex;
@@ -41,9 +41,20 @@ std::string glStringOrUnknown( GLenum name )
 	return value ? reinterpret_cast< const char* >( value ) : "unknown";
 }
 
+/// Field by field, never memcmp: Frame has two bytes of padding after
+/// `aspectComp`, and BeginPass builds the frame in ProcessOpenGL's own stack
+/// slot, so those two bytes are whatever the host's calls left there. A
+/// memcmp saw a different frame every frame the host's stack moved, and the
+/// Area law -- 7.6 ms for a circle at Multiple 8x8 -- was solved again each
+/// time (`wptest --cache`).
 bool sameFrame( const Frame& a, const Frame& b )
 {
-	return std::memcmp( &a, &b, sizeof( Frame ) ) == 0;
+	//A field added to Frame must be compared here as well.
+	static_assert( sizeof( Frame ) == 72, "Frame changed: compare its new field in sameFrame" );
+	return a.pattern == b.pattern && a.reverse == b.reverse && a.aspectComp == b.aspectComp
+	    && a.centreX == b.centreX && a.centreY == b.centreY && a.rotation == b.rotation && a.aspect == b.aspect
+	    && a.multipleH == b.multipleH && a.multipleV == b.multipleV && a.softnessPx == b.softnessPx
+	    && a.outW == b.outW && a.outH == b.outH && a.pixelAspect == b.pixelAspect;
 }
 } // namespace
 
@@ -63,16 +74,16 @@ Wipe::Wipe()
 	//---------------------------------------------------------------------
 	const HostValues defaults;
 
-	//Index 0, which Arena hides: on is the value it must hold for ever.
+	//Index 0, which Arena hides: half way, so a mixer dropped on a layer in
+	//any other host shows what it does at once. In Resolume the layer's
+	//opacity fader, or a transition, drives it by name and overrides this.
+	params[ PT_OPACITY ] = defaults.position;
+	params[ PT_LAW ]     = defaults.law;
+
 	params[ PT_ASPECT_COMP ] = defaults.aspectComp;
 	params[ PT_PATTERN ]     = defaults.pattern;
 	params[ PT_REVERSE ]     = defaults.reverse;
 	params[ PT_FLIPFLOP ]    = 0.0f;//FFGL only: see Pass.h
-
-	//Half way, so a mixer dropped on a layer shows what it does at once. In
-	//Resolume the layer's opacity fader overrides it from the first frame.
-	params[ PT_OPACITY ] = defaults.position;
-	params[ PT_LAW ]     = defaults.law;
 
 	params[ PT_SOFTNESS ]     = defaults.softness;
 	params[ PT_BORDER_WIDTH ] = defaults.borderWidth;
@@ -108,21 +119,21 @@ Wipe::Wipe()
 		SetParamInfo( first + 2, ( base + " Blue" ).c_str(), FF_TYPE_BLUE, params[ first + 2 ] );
 	};
 
-	//FIRST, deliberately: Resolume Arena does not expose a mixer's parameter
-	//0 (measured on genlock), so it holds a control whose default is right
-	//if it can never be changed. See Wipe.h.
+	//FIRST, deliberately: Arena hides a mixer's parameter 0, and the fader is
+	//the one control that may stay hidden. See Wipe.h. And named Opacity, not
+	//Position, and the name is load-bearing: Resolume binds a mixer parameter
+	//called Opacity to the LAYER's opacity fader (measured on genlock and on
+	//Wipe in Arena 7.27.1 -- writes to the mixer's own Opacity are overridden
+	//and never reach the plugin), and a transition drives it by that name too
+	//(Wipe in Arena 7.29 on the Mac). 0 is A, the layer below, and 1 is B,
+	//this layer.
+	SetParamInfof( PT_OPACITY, "Opacity", FF_TYPE_STANDARD );
+	option( PT_LAW, "Law", LAW_COUNT, kLawNames );
+
 	SetParamInfo( PT_ASPECT_COMP, "Aspect Comp", FF_TYPE_BOOLEAN, true );
 	option( PT_PATTERN, "Pattern", PAT_COUNT, kPatternNames );
 	SetParamInfo( PT_REVERSE, "Reverse", FF_TYPE_BOOLEAN, false );
 	SetParamInfo( PT_FLIPFLOP, "Flip-Flop", FF_TYPE_BOOLEAN, false );
-
-	//Named Opacity, not Position, and the name is load-bearing: Resolume
-	//binds a mixer parameter called Opacity to the LAYER's opacity fader
-	//(measured on genlock in Arena 7.27.1 -- writes to the mixer's own
-	//Opacity are overridden and never reach the plugin). So the layer's
-	//fader drives the wipe: 0 is A, the layer below, and 1 is B, this layer.
-	SetParamInfof( PT_OPACITY, "Opacity", FF_TYPE_STANDARD );
-	option( PT_LAW, "Law", LAW_COUNT, kLawNames );
 
 	SetParamInfof( PT_SOFTNESS, "Softness", FF_TYPE_STANDARD );
 	SetParamInfof( PT_BORDER_WIDTH, "Border Width", FF_TYPE_STANDARD );
@@ -145,10 +156,10 @@ Wipe::Wipe()
 	SetParamRange( PT_MULT_V, 1.0f, static_cast< float >( kMultipleMax ) );
 
 	// Groups, the way Resolume shows them: each group one contiguous run.
-	for( FFUInt32 i = PT_ASPECT_COMP; i <= PT_FLIPFLOP; ++i )
-		SetParamGroup( i, "Pattern" );
 	for( FFUInt32 i = PT_OPACITY; i <= PT_LAW; ++i )
 		SetParamGroup( i, "Fader" );
+	for( FFUInt32 i = PT_ASPECT_COMP; i <= PT_FLIPFLOP; ++i )
+		SetParamGroup( i, "Pattern" );
 	for( FFUInt32 i = PT_SOFTNESS; i <= PT_BORDER_B; ++i )
 		SetParamGroup( i, "Edge" );
 	for( FFUInt32 i = PT_CENTRE_X; i <= PT_ASPECT; ++i )
@@ -175,6 +186,10 @@ Wipe::Wipe()
 //---------------------------------------------------------------------------
 FFResult Wipe::InitGL( const FFGLViewportStruct* vp )
 {
+	//FFGLScreenQuad::Initialise binds and then clears the VAO and
+	//GL_ARRAY_BUFFER; the host gets its own back.
+	const HostGLState hostState;
+
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR )
 	            + " renderer=" + glStringOrUnknown( GL_RENDERER )
 	            + " version=" + glStringOrUnknown( GL_VERSION ) );
@@ -269,6 +284,10 @@ FFResult Wipe::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		return FF_FAIL;
 
 	Pass pass = BeginPass( host, flipped, outW, outH, elapsed );
+	//The modulator's phase, integrated rather than speed x elapsed, so that
+	//turning Mod Speed changes the rate and not the phase reached -- see
+	//Timing.h. A repeated draw of the same instant adds nothing to it.
+	pass.modPhase = modPhase.Advance( elapsed, ModSpeedHzFromParam( host.modSpeed ) );
 	const Frame& frame     = pass.frame;
 	const Derived& derived = pass.derived;
 
@@ -284,6 +303,7 @@ FFResult Wipe::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 		    || areaCache.softW != pass.softW )
 		{
 			areaCache.level    = LevelFor( pass );
+			++lastState.areaSolves;
 			areaCache.frame    = frame;
 			areaCache.position = pass.position;
 			areaCache.softW    = pass.softW;
@@ -311,7 +331,12 @@ FFResult Wipe::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// Bind both inputs. The declaration ORDER matters: every
 	// ffglex::Scoped* clears its binding on exit rather than restoring it,
 	// so they must unwind as activate(1), bind(1) then activate(0), bind(0).
+	// And all of them, with the VAO the quad binds, CLEAR to 0 rather than
+	// restore: hostState, declared first and so destroyed last, puts the
+	// host's own back, and switches blending, depth, culling and scissor
+	// off while the wipe draws (GLState.h).
 	//-----------------------------------------------------------------
+	const HostGLState hostState;
 	ScopedShaderBinding shaderBinding( shader.GetGLID() );
 	ScopedSamplerActivation activateA( 0 );
 	Scoped2DTextureBinding bindA( a.Handle );

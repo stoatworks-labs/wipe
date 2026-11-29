@@ -81,6 +81,7 @@ public:
 		bool flipped      = false;
 		int transitions   = 0;
 		double elapsedSeconds = 0.0;
+		int areaSolves    = 0;///< how many times the Area law has been solved, cache misses included
 	};
 	const State& StateForTest() const
 	{
@@ -94,28 +95,45 @@ public:
 		clock.SetScaleForTest( scale );
 	}
 
-	/// In the order the host shows them.
+	const wipe::timing::Clock& ClockForTest() const
+	{
+		return clock;
+	}
+
+	/// In the order the host shows them. Arena keys saved values by NAME, so
+	/// a composition saved with an older order loads with the same look.
 	///
-	/// **Index 0 is sacrificial.** Resolume Arena 7.27.1 does not expose a
-	/// mixer's FIRST parameter at all -- measured on genlock, whose Key Source
-	/// (id 0) is missing from Arena's mixer panel and REST JSON, so it is stuck
-	/// at its default. Whatever sits here must therefore be a control whose
-	/// default is the right value if nobody can ever reach it: Aspect Comp,
-	/// on, which keeps a circle round. Moving it here from the end of the
-	/// Pattern group is the only reordering; everything else keeps its
-	/// relative order. Arena, not the harness, must confirm which parameter
-	/// it hides -- both the harness and oxbow read the declaration.
+	/// **Index 0 is the fader, because Arena hides a mixer's index 0.**
+	/// Arena does not show a mixer's FIRST parameter, on its panel or over
+	/// REST (measured on genlock, on this plugin and on penumbra, Arena 7.27.1
+	/// on Windows and 7.29 on the Mac), so whatever sits there cannot be
+	/// reached from Arena, REST or Companion. The fader is the one control that
+	/// may stay hidden: the layer's own opacity fader already drives it, by
+	/// name. The SDK's own mixers put their mix value there too (ffglqs's
+	/// `mixVal`, the Add example's `Opacity`). Until v0.2.0 index 0 was Aspect
+	/// Comp, parked as "harmless if never reached", so nobody could turn it
+	/// off. Arena does not drive index 0: logging builds in Arena 7.29 on the
+	/// Mac saw v0.2.0's Aspect Comp written once at load, with its default,
+	/// and never again, through fader moves and two transitions. What Arena
+	/// drives is the control NAMED `Opacity`, wherever it sits: from the
+	/// layer's opacity fader (genlock and Wipe, 7.27.1; Wipe, 7.29) and from a
+	/// transition (Wipe, 7.29: at index 4 in v0.2.0, at index 0 now). So the
+	/// name is load-bearing. The Fader group comes to the front with it,
+	/// because a host groups RUNS of same-group ids. `wptest --names` pins the
+	/// order by literal id; `wptest --host` sets index 0 by index, a layout
+	/// check for a host that drives a mixer's first parameter that way, which
+	/// Arena does not.
 	enum ParamID : FFUInt32
 	{
+		//Fader. Opacity first: see above.
+		PT_OPACITY,///< the fader: hidden at index 0; Arena drives it by NAME, from the layer's fader and transitions
+		PT_LAW,
+
 		//Pattern
 		PT_ASPECT_COMP,
 		PT_PATTERN,
 		PT_REVERSE,
 		PT_FLIPFLOP,
-
-		//Fader
-		PT_OPACITY,///< the fader: Arena binds it to the LAYER's opacity
-		PT_LAW,
 
 		//Edge
 		PT_SOFTNESS,
@@ -151,6 +169,8 @@ private:
 	ffglex::FFGLScreenQuad quad;
 
 	wipe::timing::Clock clock;
+	/// The modulator's phase, integrated over the host's time (Timing.h).
+	wipe::timing::Phase modPhase;
 	State lastState;
 
 	float params[ PT_COUNT ] = {};

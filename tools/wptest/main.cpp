@@ -19,6 +19,13 @@
         wptest --border                 so does the border's
         wptest --modulation             the edge wobble is the stated sine
         wptest --flipflop               alternate transitions reverse
+        wptest --host                   parameter 0 set by index is the wipe at that Opacity
+        wptest --clock                  the host's clock undeclared, in ms: no jump when it settles
+        wptest --speed                  turning Mod Speed changes the rate, not the phase
+        wptest --glstate                the host's GL state as it was; a dirty host, the same picture
+        wptest --construct              the first constructor: microseconds, no disk
+        wptest --cache                  the Area law is solved when something changed
+        wptest --repeat N ...           draw every frame N times at one host time, as Resolume does
         wptest --cpu                    the OpenFX build's C++ shader IS the GLSL one
         wptest --cpu-bench              the OpenFX build's CPU render at 1080p, threaded
         wptest --bench                  ms/frame at 720p through 4K
@@ -59,6 +66,7 @@
 */
 
 #include "Controls.h"
+#include "Diag.h"
 #include "Pass.h"
 #include "Shaders.h"
 #include "Timing.h"
@@ -67,16 +75,25 @@
 
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl3.h>
+#include <crt_externs.h>
+#include <dirent.h>
+#include <ftw.h>
+#include <mach-o/dyld.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <string>
@@ -433,6 +450,13 @@ GLuint makeTexture( int width, int height, const unsigned char* pixels, bool flo
 constexpr Rgb kSentinel = { 0xFF, 0x00, 0xFF };
 constexpr int kSentinelNear = 135;
 
+/// --repeat N: every frame is drawn N times at the same host time, the way
+/// Resolume draws one instant for its preview, its output and its thumbnails
+/// (SetTime repeating the same time). Anything stepped per CALL rather than
+/// per elapsed time runs N times fast under it; verify.sh renders a moving,
+/// modulated, flip-flopping take once and three times and compares them.
+int gRepeat = 1;
+
 int l1( Rgb a, Rgb b )
 {
 	return std::abs( a.r - b.r ) + std::abs( a.g - b.g ) + std::abs( a.b - b.b );
@@ -550,13 +574,24 @@ struct Rig
 	/// few milliseconds and the modulator never moves.
 	bool Render( int frame, double fps = 60.0 )
 	{
+		return RenderAt( static_cast< double >( frame ) / fps );
+	}
+
+	/// The same, at a host time in seconds, drawn --repeat times.
+	bool RenderAt( double seconds )
+	{
 		plugin.SetClockScaleForTest( 1.0 );
-		plugin.SetTime( static_cast< double >( frame ) / fps );
-		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
-		glViewport( 0, 0, width, height );
-		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
-		glClear( GL_COLOR_BUFFER_BIT );
-		return plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+		for( int r = 0; r < gRepeat; ++r )
+		{
+			plugin.SetTime( seconds );
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				return false;
+		}
+		return true;
 	}
 
 	/// The clock as Resolume drives it: SetTime every frame in MILLISECONDS
@@ -567,7 +602,24 @@ struct Rig
 	bool RenderMs( int frame, double fps )
 	{
 		plugin.SetClockScaleForTest( 0.001 );
-		plugin.SetTime( static_cast< double >( frame ) * 1000.0 / fps );
+		for( int r = 0; r < gRepeat; ++r )
+		{
+			plugin.SetTime( static_cast< double >( frame ) * 1000.0 / fps );
+			glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+			glViewport( 0, 0, width, height );
+			glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+			glClear( GL_COLOR_BUFFER_BIT );
+			if( plugin.ProcessOpenGL( &process ) != FF_SUCCESS )
+				return false;
+		}
+		return true;
+	}
+
+	/// One draw with the host's clock UNDECLARED: SetTime as the host sends
+	/// it, in its own unit, and the plugin left to vote on what that unit is.
+	bool RenderUndeclared( double hostTime )
+	{
+		plugin.SetTime( hostTime );
 		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
 		glViewport( 0, 0, width, height );
 		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
@@ -825,16 +877,57 @@ int runNames()
 	}
 	std::printf( "\n  %d over the limit\n", over );
 
-	//Index 0 is sacrificial: Resolume Arena does not expose a mixer's first
-	//parameter (measured on genlock), so it must be a control whose default
-	//is right for ever. This checks the declaration; only Arena can say
-	//which parameter it actually hides.
+	//Arena keys controls by NAME: two with the same name make one of them
+	//unreachable.
+	int duplicates = 0;
+	for( unsigned int i = 0; i < Wipe::PT_COUNT; ++i )
+		for( unsigned int j = i + 1; j < Wipe::PT_COUNT; ++j )
+		{
+			const char* a = plugin.GetParamName( i );
+			const char* b = plugin.GetParamName( j );
+			if( a != nullptr && b != nullptr && std::strcmp( a, b ) == 0 )
+			{
+				std::printf( "  %u and %u are both called %s\n", i, j, a );
+				++duplicates;
+			}
+		}
+	std::printf( "  %d names used twice\n\n", duplicates );
+
+	//Index 0 is the fader: Arena hides a mixer's first parameter, and the
+	//fader is the one control that may stay hidden, because Arena drives it
+	//by name -- a standard 0..1 called Opacity, the name Resolume binds to the
+	//layer's opacity fader and to a transition. This checks the declaration;
+	//--host sets it by index.
 	const char* first  = plugin.GetParamName( 0 );
-	const bool firstOk = first != nullptr && std::strcmp( first, "Aspect Comp" ) == 0
-	                     && plugin.GetParamType( 0 ) == FF_TYPE_BOOLEAN && plugin.GetFloatParameter( 0 ) == 1.0f;
-	std::printf( "  %s  parameter 0, which Arena hides, is %s (boolean, default on)\n", firstOk ? "ok  " : "FAIL",
+	const bool firstOk = first != nullptr && std::strcmp( first, "Opacity" ) == 0
+	                     && plugin.GetParamType( 0 ) == FF_TYPE_STANDARD && plugin.GetFloatParameter( 0 ) == 0.5f;
+	std::printf( "  %s  parameter 0, which Arena hides, is %s (standard, default 0.5)\n", firstOk ? "ok  " : "FAIL",
 	             first ? first : "(none)" );
-	return over == 0 && firstOk ? 0 : 1;
+
+	//The order, pinned by LITERAL id. Everything else in the harness looks a
+	//control up by name or by its enum, which moves with the code, so it
+	//would pass any reorder; this table is what says index 0 is the fader
+	//and the Fader group is one run at the front.
+	static const char* const kById[] = { "Opacity",      "Law",           "Aspect Comp",     "Pattern",    "Reverse",
+		                                 "Flip-Flop",    "Softness",      "Border Width",    "Border Softness",
+		                                 "Border Red",   "Border Green",  "Border Blue",     "Centre X",   "Centre Y",
+		                                 "Rotation",     "Aspect",        "Mod Amount",      "Mod Frequency",
+		                                 "Mod Speed",    "Multiple H",    "Multiple V" };
+	constexpr unsigned int kNamed = sizeof( kById ) / sizeof( kById[ 0 ] );
+	int misplaced = 0;
+	for( unsigned int id = 0; id < kNamed; ++id )
+	{
+		const char* name = plugin.GetParamName( id );
+		if( name == nullptr || std::strcmp( name, kById[ id ] ) != 0 )
+		{
+			std::printf( "  id %u is %s, wanted %s\n", id, name ? name : "(none)", kById[ id ] );
+			++misplaced;
+		}
+	}
+	const bool countOk = kNamed == Wipe::PT_ABOUT_FIRST;
+	std::printf( "  %s  ids 0..%u are in the declared order, by literal id (%d misplaced%s)\n", misplaced == 0 && countOk ? "ok  " : "FAIL",
+	             kNamed - 1, misplaced, countOk ? "" : "; the table and the enum disagree on the count" );
+	return over == 0 && duplicates == 0 && firstOk && misplaced == 0 && countOk ? 0 : 1;
 }
 
 //---------------------------------------------------------------------------
@@ -1663,6 +1756,662 @@ int runFlipFlop()
 }
 
 //---------------------------------------------------------------------------
+// --host: parameter 0, set by index, is the fader.
+//---------------------------------------------------------------------------
+/// A layout check that index 0 is the fader, for any host that drives a
+/// mixer's first parameter by index. Resolume Arena does not: it hides index
+/// 0 and drives the control NAMED Opacity, wherever it sits (logging builds,
+/// Arena 7.29 on the Mac). So index 0 is set here BY INDEX, from 0 to 1 in
+/// tenths, never by name; and each picture must be the one a second instance
+/// renders with its Opacity at that value, by name, everything else at its
+/// default: the fader moved, and nothing else did. Against v0.2.0's order,
+/// where index 0 was Aspect Comp, this check reports the wipe standing still
+/// at its default half way while the circle turns into an ellipse below 0.5.
+/// That is the harness setting Aspect Comp by index; Arena never did.
+int runHost()
+{
+	std::printf( "Parameter 0, set BY INDEX from 0 to 1, must be the wipe at that Opacity: a layout check for a host that drives a mixer's first parameter by index\n\n" );
+	const int rasters[ 2 ][ 2 ] = { { 640, 360 }, { 320, 180 } };
+	for( const auto& r : rasters )
+	{
+		const int W = r[ 0 ], H = r[ 1 ];
+		Rig driven, reference;
+		if( !driven.Init( W, H ) || !reference.Init( W, H ) )
+			return 1;
+		const Image aCard = videoCard( W, H ), bCard = graphicCard( W, H );
+		for( Rig* rig : { &driven, &reference } )
+		{
+			rig->UploadA( aCard );
+			rig->UploadB( bCard );
+			//A soft circle: Aspect Comp is what keeps it round, so a fader
+			//that moved Aspect Comp instead would show.
+			rig->Set( "Pattern", static_cast< float >( PAT_CIRCLE ) );
+			rig->Set( "Softness", PxParamFor( 8.0 ) );
+		}
+		for( int law = 0; law < LAW_COUNT; ++law )
+		{
+			driven.Set( "Law", static_cast< float >( law ) );
+			reference.Set( "Law", static_cast< float >( law ) );
+			int worst = 0, still = 0, refStill = 0;
+			bool atA = false, atB = false;
+			Image previous, previousRef;
+			for( int k = 0; k <= 10; ++k )
+			{
+				const float x = static_cast< float >( k ) / 10.0f;
+				driven.plugin.SetFloatParameter( 0, x );
+				reference.Set( "Opacity", x );
+				if( !driven.Render( k ) || !reference.Render( k ) )
+					return 1;
+				const Image got = driven.Pixels(), want = reference.Pixels();
+				worst = std::max( worst, maxByteDifference( got, want ) );
+				if( k == 0 )
+					atA = maxByteDifference( got, aCard ) == 0;
+				if( k == 10 )
+					atB = maxByteDifference( got, bCard ) == 0;
+				if( k > 0 && maxByteDifference( got, previous ) == 0 )
+					++still;
+				if( k > 0 && maxByteDifference( want, previousRef ) == 0 )
+					++refStill;
+				previous    = got;
+				previousRef = want;
+			}
+			const std::string label = fmt( "%.0fx%.0f, ", W, H ) + kLawNames[ law ] + " law: ";
+			Check( worst == 0, label + fmt( "index 0 at 0, 0.1 .. 1 IS the wipe at that position, bitwise (worst %.0f codes)", worst ) );
+			Check( atA && atB, label + "index 0 at 0 is A and at 1 is B, bitwise" );
+			Check( still == 0, label + fmt( "every tenth of index 0 moves the picture (%.0f of 10 did not)", still ) );
+			Negative( refStill == 0, label + "the reference moves with its Opacity too, so 'the same' cannot pass by both standing still" );
+		}
+	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --clock: the host's clock, undeclared, as Resolume sends it.
+//---------------------------------------------------------------------------
+/// Every other check DECLARES the clock's unit. This one leaves it to the
+/// plugin's vote, as a host does, so it is paced in REAL time at 60 fps --
+/// the vote compares the host's step with a real clock -- for 24 frames,
+/// from Resolume's millisecond offset (88,113,550 ms: genlock's reading of a
+/// Mac Arena 7.29 a minute after launch) and again in seconds. Until the vote
+/// settles the clock runs on the wall from zero; the frame it settles, the
+/// host's clock takes over. v0.2.0's epoch stayed on the wall clock, so
+/// `elapsed` jumped to the host's absolute time there and the modulator's
+/// phase jumped with it.
+int runClock()
+{
+	std::printf( "the host's clock, undeclared, in Resolume's milliseconds and in seconds: no jump when the unit settles\n\n" );
+	constexpr double kFps      = 60.0;
+	constexpr int kFrames      = 24;
+	constexpr double kMaxStep  = 0.25;//a scheduler's worst real-time step, with room
+	constexpr double kExact    = 1e-9;//the host's own step through an 88,113 s offset in double: ~1e-11
+	struct Case
+	{
+		const char* unit;
+		double scale;
+		double base;
+	};
+	const Case cases[] = { { "milliseconds", 0.001, 88113550.0 }, { "seconds", 1.0, 88113.55 } };
+	for( const Case& c : cases )
+	{
+		std::printf( "  %s, from %.2f\n", c.unit, c.base );
+		Rig rig;
+		if( !rig.Init( 320, 180 ) )
+			return 1;
+		plainRig( rig );
+		rig.Set( "Mod Amount", PxParamFor( 8.0 ) );
+		rig.plugin.SetClockScaleForTest( 0.0 );//undeclared: the plugin votes, as it must in a host
+		std::vector< double > elapsed;
+		int settledAt    = -1;
+		const auto start = std::chrono::steady_clock::now();
+		for( int f = 0; f < kFrames; ++f )
+		{
+			std::this_thread::sleep_until( start + std::chrono::duration_cast< std::chrono::steady_clock::duration >(
+			                                           std::chrono::duration< double >( f / kFps ) ) );
+			if( !rig.RenderUndeclared( c.base + f / kFps / c.scale ) )
+				return 1;
+			elapsed.push_back( rig.plugin.StateForTest().elapsedSeconds );
+			if( settledAt < 0 && rig.plugin.ClockForTest().Scale() != 0.0 )
+				settledAt = f;
+		}
+		double least = 1e300, most = -1e300, offHost = 0.0;
+		for( int f = 1; f < kFrames; ++f )
+		{
+			const double step = elapsed[ static_cast< size_t >( f ) ] - elapsed[ static_cast< size_t >( f - 1 ) ];
+			least             = std::min( least, step );
+			most              = std::max( most, step );
+			if( settledAt >= 1 && f >= settledAt )
+				offHost = std::max( offHost, std::fabs( step - 1.0 / kFps ) );
+		}
+		Check( settledAt >= 1 && rig.plugin.ClockForTest().Scale() == c.scale,
+		       fmt( "the unit settled at frame %.0f, on ", settledAt ) + ( c.scale == 1.0 ? "seconds" : "milliseconds" ) );
+		Check( least >= 0.0 && most < kMaxStep, fmt( "every step is non-negative and under %.2f s (%.6f to %.6f s)", kMaxStep, least, most ) );
+		Check( elapsed.back() < 1.0, fmt( "elapsed after %.0f frames is the instance's own time, %.4f s, not the host's %.0f s", kFrames, elapsed.back(), c.base * c.scale ) );
+		Check( settledAt >= 1 && offHost < kExact,
+		       fmt( "from the frame it settled on, every step is the host's own 1/60 s (worst %.1e off): none taken across the two clocks", offHost ) );
+	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --speed: Mod Speed turned while the modulator runs.
+//---------------------------------------------------------------------------
+/// The modulated edge's fitted sine at `cycles` per picture height, as
+/// --modulation fits it: the edge per row by integration (A black, B white, a
+/// horizontal wipe at 0.5), projected onto the stated frequency. The fitted
+/// phase in radians; the amplitude, in pixels, through `amplitude`.
+double edgeSinePhase( const ImageF& out, int W, int H, double cycles, double& amplitude )
+{
+	double a = 0.0, b = 0.0;
+	for( int y = 0; y < H; ++y )
+	{
+		const double e = rowSum( out, W, y ) - 0.5 * W;
+		const double v = ( y + 0.5 ) / H;
+		a += e * std::sin( 2.0 * M_PI * cycles * v );
+		b += e * std::cos( 2.0 * M_PI * cycles * v );
+	}
+	a *= 2.0 / H;
+	b *= 2.0 / H;
+	amplitude = std::sqrt( a * a + b * b );
+	return std::atan2( b, a );
+}
+
+/// Ten minutes into a session at 1 Hz, Mod Speed moves by one thousandth of
+/// its slider (1 -> 1.004 Hz) between two frames. A free-running modulator
+/// whose speed knob turns travels one frame's worth at the new speed; v0.2.0
+/// computed the phase as speed x elapsed, so the same nudge moved it by
+/// 0.004 x 600 = 2.4 cycles, and turning the knob made the wobble leap about.
+int runSpeed()
+{
+	std::printf( "turning Mod Speed changes how fast the wobble travels, not where it has got to\n\n" );
+	const int rasters[ 2 ][ 2 ] = { { 640, 360 }, { 320, 180 } };
+	constexpr double kLong    = 600.0;//seconds on the host's clock
+	constexpr double kFrame   = 1.0 / 60.0;
+	constexpr double kCycles  = 4.0;//Mod Frequency 0.5
+	constexpr double kAmpPx   = 16.0;
+	const float slow = 0.25f, nudged = 0.251f;
+	for( const auto& r : rasters )
+	{
+		const int W = r[ 0 ], H = r[ 1 ];
+		std::printf( "  %dx%d\n", W, H );
+		Rig rig;
+		if( !rig.Init( W, H, true ) )
+			return 1;
+		plainRig( rig );
+		rig.Set( "Softness", PxParamFor( 8.0 ) );
+		rig.Set( "Opacity", 0.5f );
+		rig.Set( "Mod Amount", PxParamFor( kAmpPx ) );
+		rig.Set( "Mod Frequency", 0.5f );
+		rig.Set( "Mod Speed", slow );
+		if( !rig.RenderAt( 0.0 ) || !rig.RenderAt( kLong ) )
+			return 1;
+		const double before = rig.plugin.StateForTest().modPhase;
+		double amp0         = 0.0;
+		const double fit0   = edgeSinePhase( rig.PixelsF(), W, H, kCycles, amp0 );
+
+		rig.Set( "Mod Speed", nudged );
+		if( !rig.RenderAt( kLong + kFrame ) )
+			return 1;
+		const double after = rig.plugin.StateForTest().modPhase;
+		double amp1        = 0.0;
+		const double fit1  = edgeSinePhase( rig.PixelsF(), W, H, kCycles, amp1 );
+
+		const double hz0  = ModSpeedHzFromParam( slow );
+		const double hz1  = ModSpeedHzFromParam( nudged );
+		const double want = hz1 * kFrame;//cycles
+		const double got  = timing::PositiveMod( after - before, 1.0 );
+		Check( std::fabs( got - want ) < 1e-9,
+		       fmt( "%.3f Hz -> %.3f Hz at %.0f s: the plugin's phase moved %.6f cycles,", hz0, hz1, kLong, got )
+		           + fmt( " the new speed x one frame = %.6f", want ) );
+		//The fitted phase is pi - 2pi*phase: it FALLS by 2pi*want.
+		double moved = fit0 - fit1;
+		while( moved <= -M_PI )
+			moved += 2.0 * M_PI;
+		while( moved > M_PI )
+			moved -= 2.0 * M_PI;
+		const double tol = 0.02 / kAmpPx;//--modulation's
+		Check( std::fabs( amp0 - kAmpPx ) <= 0.02 && std::fabs( amp1 - kAmpPx ) <= 0.02 && std::fabs( moved - 2.0 * M_PI * want ) <= tol,
+		       fmt( "and the picture's wobble moved %.4f rad, %.4f predicted (tolerance %.4f; amplitude %.4f px)", moved, 2.0 * M_PI * want, tol, amp1 ) );
+		const double product = timing::PositiveMod( hz1 * ( kLong + kFrame ) - hz0 * kLong, 1.0 );
+		Negative( std::fabs( product - want ) > 0.01,
+		          fmt( "speed x elapsed would have moved it %.4f cycles in that frame, not %.4f", product, want ) );
+	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --glstate: the host's GL state, as it was.
+//---------------------------------------------------------------------------
+GLuint makeProgram()
+{
+	const char* vs = "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n";
+	const char* fs = "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n";
+	const GLuint v = glCreateShader( GL_VERTEX_SHADER ), f = glCreateShader( GL_FRAGMENT_SHADER );
+	glShaderSource( v, 1, &vs, nullptr );
+	glShaderSource( f, 1, &fs, nullptr );
+	glCompileShader( v );
+	glCompileShader( f );
+	const GLuint program = glCreateProgram();
+	glAttachShader( program, v );
+	glAttachShader( program, f );
+	glLinkProgram( program );
+	glDeleteShader( v );
+	glDeleteShader( f );
+	GLint linked = 0;
+	glGetProgramiv( program, GL_LINK_STATUS, &linked );
+	return linked ? program : 0;
+}
+
+/// Everything a host might keep across a plugin call that this plugin's
+/// calls could disturb, the brief's list and then some.
+struct GLSnapshot
+{
+	GLint program = 0, activeTexture = 0, textures[ 4 ] = {}, vertexArray = 0, arrayBuffer = 0;
+	GLint drawFramebuffer = 0, readFramebuffer = 0, viewport[ 4 ] = {}, scissorBox[ 4 ] = {};
+	GLint packAlignment = 0, unpackAlignment = 0, cullMode = 0;
+	GLint blendSrcRGB = 0, blendDstRGB = 0, blendSrcAlpha = 0, blendDstAlpha = 0, blendEqRGB = 0, blendEqAlpha = 0;
+	GLfloat clearColour[ 4 ] = {};
+	GLboolean blend = 0, depthTest = 0, cullFace = 0, scissorTest = 0;
+
+	void Take()
+	{
+		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &activeTexture );
+		for( int u = 0; u < 4; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &textures[ u ] );
+		}
+		glActiveTexture( static_cast< GLenum >( activeTexture ) );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &arrayBuffer );
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer );
+		glGetIntegerv( GL_VIEWPORT, viewport );
+		glGetIntegerv( GL_SCISSOR_BOX, scissorBox );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &packAlignment );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &unpackAlignment );
+		glGetIntegerv( GL_CULL_FACE_MODE, &cullMode );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &blendSrcRGB );
+		glGetIntegerv( GL_BLEND_DST_RGB, &blendDstRGB );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &blendSrcAlpha );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &blendDstAlpha );
+		glGetIntegerv( GL_BLEND_EQUATION_RGB, &blendEqRGB );
+		glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &blendEqAlpha );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clearColour );
+		blend       = glIsEnabled( GL_BLEND );
+		depthTest   = glIsEnabled( GL_DEPTH_TEST );
+		cullFace    = glIsEnabled( GL_CULL_FACE );
+		scissorTest = glIsEnabled( GL_SCISSOR_TEST );
+	}
+
+	/// The names of everything that differs.
+	std::string Diff( const GLSnapshot& o ) const
+	{
+		std::string out;
+		auto add = [ &out ]( bool same, const char* name ) {
+			if( !same )
+				out += std::string( out.empty() ? "" : ", " ) + name;
+		};
+		add( program == o.program, "program" );
+		add( activeTexture == o.activeTexture, "active texture unit" );
+		add( textures[ 0 ] == o.textures[ 0 ], "unit 0's texture" );
+		add( textures[ 1 ] == o.textures[ 1 ], "unit 1's texture" );
+		add( textures[ 2 ] == o.textures[ 2 ], "unit 2's texture" );
+		add( textures[ 3 ] == o.textures[ 3 ], "unit 3's texture" );
+		add( vertexArray == o.vertexArray, "vertex array" );
+		add( arrayBuffer == o.arrayBuffer, "array buffer" );
+		add( drawFramebuffer == o.drawFramebuffer, "draw framebuffer" );
+		add( readFramebuffer == o.readFramebuffer, "read framebuffer" );
+		add( std::equal( viewport, viewport + 4, o.viewport ), "viewport" );
+		add( std::equal( scissorBox, scissorBox + 4, o.scissorBox ), "scissor box" );
+		add( packAlignment == o.packAlignment, "pack alignment" );
+		add( unpackAlignment == o.unpackAlignment, "unpack alignment" );
+		add( cullMode == o.cullMode, "cull face mode" );
+		add( blendSrcRGB == o.blendSrcRGB && blendDstRGB == o.blendDstRGB && blendSrcAlpha == o.blendSrcAlpha && blendDstAlpha == o.blendDstAlpha,
+		     "blend function" );
+		add( blendEqRGB == o.blendEqRGB && blendEqAlpha == o.blendEqAlpha, "blend equation" );
+		add( std::equal( clearColour, clearColour + 4, o.clearColour ), "clear colour" );
+		add( blend == o.blend, "blend enable" );
+		add( depthTest == o.depthTest, "depth test enable" );
+		add( cullFace == o.cullFace, "cull face enable" );
+		add( scissorTest == o.scissorTest, "scissor test enable" );
+		return out;
+	}
+};
+
+/// A host that is not in the FFGL default state: something bound everywhere
+/// the plugin binds, and the capabilities that would change a draw left on.
+struct DirtyHost
+{
+	GLuint program = 0, textures[ 4 ] = {}, vertexArray = 0, arrayBuffer = 0, readFbo = 0, readTexture = 0;
+
+	DirtyHost()
+	{
+		program = makeProgram();
+		for( GLuint& t : textures )
+			t = makeTexture( 4, 4, nullptr );
+		glGenVertexArrays( 1, &vertexArray );
+		glGenBuffers( 1, &arrayBuffer );
+		readTexture = makeTexture( 4, 4, nullptr );
+		glGenFramebuffers( 1, &readFbo );
+		glBindFramebuffer( GL_FRAMEBUFFER, readFbo );
+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, readTexture, 0 );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	}
+
+	~DirtyHost()
+	{
+		glDeleteFramebuffers( 1, &readFbo );
+		glDeleteTextures( 1, &readTexture );
+		glDeleteBuffers( 1, &arrayBuffer );
+		glDeleteVertexArrays( 1, &vertexArray );
+		glDeleteTextures( 4, textures );
+		glDeleteProgram( program );
+	}
+
+	/// Bindings everywhere, unit 3 left active; a capability only if asked.
+	void Apply( GLuint drawFbo, int W, int H, bool withBlend, bool withScissor, bool withCull ) const
+	{
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, drawFbo );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFbo );
+		glViewport( 0, 0, W, H );
+		glUseProgram( program );
+		for( int u = 0; u < 4; ++u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, textures[ u ] );
+		}
+		glActiveTexture( GL_TEXTURE3 );
+		glBindVertexArray( vertexArray );
+		glBindBuffer( GL_ARRAY_BUFFER, arrayBuffer );
+		glClearColor( 0.1f, 0.2f, 0.3f, 0.4f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		glBlendFuncSeparate( GL_ONE, GL_ONE, GL_ZERO, GL_ONE );
+		glBlendEquationSeparate( GL_FUNC_ADD, GL_MAX );
+		glScissor( 0, 0, W / 2, H / 2 );
+		glCullFace( GL_FRONT_AND_BACK );
+		glEnable( GL_DEPTH_TEST );
+		if( withBlend )
+			glEnable( GL_BLEND );
+		if( withScissor )
+			glEnable( GL_SCISSOR_TEST );
+		if( withCull )
+			glEnable( GL_CULL_FACE );
+	}
+
+	/// Back to the FFGL default, so the harness can read the picture.
+	static void Clean()
+	{
+		glUseProgram( 0 );
+		for( int u = 3; u >= 0; --u )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + u ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		glDisable( GL_BLEND );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_CULL_FACE );
+		glDisable( GL_DEPTH_TEST );
+		glCullFace( GL_BACK );
+		glBlendFunc( GL_ONE, GL_ZERO );
+		glBlendEquation( GL_FUNC_ADD );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	}
+};
+
+/// FFGL promises a plugin a context in the default state, and every
+/// ffglex::Scoped* relies on it: each one clears to 0 on exit rather than
+/// restoring. A host that keeps its program, its textures or its vertex array
+/// bound across the call found them gone; one that left blending, a scissor
+/// or face culling on got a wipe added to, clipped or not drawn at all. Here
+/// the host is dirty everywhere: every binding the plugin makes is held by
+/// something else, and so is everything it never touches (unit 3, the read
+/// framebuffer, the viewport, the clear colour, both alignments, the blend
+/// equation), and every piece of it is read back after InitGL and after each
+/// draw.
+int runGLState()
+{
+	std::printf( "the host's GL state is as it was after InitGL and after every draw, and a dirty host gets the same picture\n\n" );
+	const int W = 320, H = 180;
+	const Image aCard = videoCard( W, H ), bCard = graphicCard( W, H );
+	Rig rig;
+	if( !rig.Init( W, H ) )
+		return 1;
+	rig.UploadA( aCard );
+	rig.UploadB( bCard );
+	rig.Set( "Pattern", static_cast< float >( PAT_CIRCLE ) );
+	rig.Set( "Softness", 0.2f );
+	rig.Set( "Border Width", 0.1f );
+	rig.Set( "Mod Amount", 0.2f );
+	rig.Set( "Opacity", 0.4f );
+	if( !rig.Render( 0 ) )
+		return 1;
+	const Image reference = rig.Pixels();
+	DirtyHost dirty;
+	Check( dirty.program != 0, "the host's own program links" );
+
+	//InitGL, on a second instance: FFGLScreenQuad::Initialise binds its own
+	//vertex array and buffer and clears both.
+	{
+		Wipe second;
+		FFGLViewportStruct viewport = {};
+		viewport.width              = W;
+		viewport.height             = H;
+		dirty.Apply( rig.outputFBO, W, H, true, true, true );
+		GLSnapshot before, after;
+		before.Take();
+		const bool ok = second.InitGL( &viewport ) == FF_SUCCESS;
+		after.Take();
+		const std::string changed = before.Diff( after );
+		Check( ok && changed.empty(), "InitGL leaves every piece of the host's state as it was" + ( changed.empty() ? std::string() : " -- changed: " + changed ) );
+		DirtyHost::Clean();
+		second.DeInitGL();
+	}
+
+	struct Case
+	{
+		const char* what;
+		bool blend, scissor, cull;
+	};
+	const Case cases[] = { { "bindings only", false, false, false },
+		                   { "additive blending left on", true, false, false },
+		                   { "a scissor over a quarter of the picture", false, true, false },
+		                   { "every face culled", false, false, true },
+		                   { "all of it at once", true, true, true } };
+	for( const Case& c : cases )
+	{
+		//Something already in the host's framebuffer that is not the wipe,
+		//so a draw that blended onto it, or did not happen, shows.
+		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glViewport( 0, 0, W, H );
+		glClearColor( 0.5f, 0.25f, 0.75f, 1.0f );
+		glClear( GL_COLOR_BUFFER_BIT );
+		const Image underneath = rig.Pixels();
+
+		dirty.Apply( rig.outputFBO, W, H, c.blend, c.scissor, c.cull );
+		GLSnapshot before, after;
+		before.Take();
+		rig.plugin.SetTime( 0.0 );
+		const bool ok = rig.plugin.ProcessOpenGL( &rig.process ) == FF_SUCCESS;
+		after.Take();
+		DirtyHost::Clean();
+		const std::string changed = before.Diff( after );
+		Check( ok && changed.empty(), std::string( c.what ) + ": every piece of the host's state is as it was"
+		                                  + ( changed.empty() ? std::string() : " -- changed: " + changed ) );
+		const int off = maxByteDifference( rig.Pixels(), reference );
+		Check( off == 0, std::string( c.what ) + fmt( ": the same picture as on a clean context (worst %.0f codes off)", off ) );
+		if( c.blend && c.scissor && c.cull )
+			Negative( maxByteDifference( underneath, reference ) > 1, "the framebuffer held another picture before the draw" );
+	}
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --construct: the first constructor takes microseconds and touches no disk.
+//---------------------------------------------------------------------------
+/// The child half: one process, so this constructor is the process's first.
+int runConstructProbe( const std::string& dir )
+{
+	setenv( "WIPE_LOG_DIR", dir.c_str(), 1 );
+	struct stat st {};
+	double firstUs = 0.0, secondUs = 0.0;
+	bool folderAfter = false;
+	{
+		const auto t0 = std::chrono::steady_clock::now();
+		Wipe first;
+		const auto t1 = std::chrono::steady_clock::now();
+		Wipe second;
+		const auto t2 = std::chrono::steady_clock::now();
+		firstUs     = std::chrono::duration< double, std::micro >( t1 - t0 ).count();
+		secondUs    = std::chrono::duration< double, std::micro >( t2 - t1 ).count();
+		folderAfter = stat( dir.c_str(), &st ) == 0;
+	}
+	const char* line = "construct probe: the first line";
+	diag::info( line );
+	bool logged = false;
+	if( DIR* d = opendir( dir.c_str() ) )
+	{
+		while( dirent* entry = readdir( d ) )
+		{
+			if( entry->d_name[ 0 ] == '.' )
+				continue;
+			std::ifstream file( dir + "/" + entry->d_name );
+			const std::string text( ( std::istreambuf_iterator< char >( file ) ), std::istreambuf_iterator< char >() );
+			const size_t build = text.find( "plugin loaded" ), mine = text.find( line );
+			logged = logged || ( build != std::string::npos && mine != std::string::npos && build < mine );
+		}
+		closedir( d );
+	}
+	std::printf( "first_us %.1f\nsecond_us %.1f\nfolder_after_construct %d\nlogged %d\n", firstUs, secondUs, folderAfter ? 1 : 0, logged ? 1 : 0 );
+	return 0;
+}
+
+int removeEntry( const char* path, const struct stat*, int, struct FTW* )
+{
+	return remove( path );
+}
+
+/// Arena 7.29 deinitialises one plugin on another thread while it
+/// instantiates the next, and the SDK's prototype is deleted mid-instantiateGL
+/// behind a slow constructor. So the process's FIRST constructor -- the one
+/// that used to make the log folder and write the build line -- must take
+/// microseconds and touch no disk; the folder waits for the first line logged.
+/// Run in a child process, so that constructor really is the first, against a
+/// plain folder and one whose name a shell would have to quote.
+int runConstruct()
+{
+	std::printf( "the first constructor takes microseconds and touches no disk; the log folder waits for the first line\n\n" );
+	constexpr double kBudgetUs = 1000.0;//a third of the fastest `mkdir -p` the fleet's slow ones took
+	char self[ PATH_MAX ];
+	uint32_t length = sizeof( self );
+	if( _NSGetExecutablePath( self, &length ) != 0 )
+		return 1;
+	const char* tmp  = std::getenv( "TMPDIR" );
+	std::string base = std::string( tmp && *tmp ? tmp : "/tmp" ) + "/wptest-construct-XXXXXX";
+	if( mkdtemp( &base[ 0 ] ) == nullptr )
+		return 1;
+	for( const char* name : { "logs", "it's a \"log\" folder" } )
+	{
+		const std::string dir = base + "/" + name + "/wipe";
+		int out[ 2 ];
+		if( pipe( out ) != 0 )
+			return 1;
+		posix_spawn_file_actions_t actions;
+		posix_spawn_file_actions_init( &actions );
+		posix_spawn_file_actions_adddup2( &actions, out[ 1 ], STDOUT_FILENO );
+		posix_spawn_file_actions_addclose( &actions, out[ 0 ] );
+		std::string arg = "--construct-probe";
+		char* argv[]    = { self, &arg[ 0 ], const_cast< char* >( dir.c_str() ), nullptr };
+		pid_t pid       = 0;
+		const int spawned = posix_spawn( &pid, self, &actions, nullptr, argv, *_NSGetEnviron() );
+		posix_spawn_file_actions_destroy( &actions );
+		close( out[ 1 ] );
+		std::string text;
+		char buffer[ 256 ];
+		ssize_t got = 0;
+		while( spawned == 0 && ( got = read( out[ 0 ], buffer, sizeof( buffer ) ) ) > 0 )
+			text.append( buffer, static_cast< size_t >( got ) );
+		close( out[ 0 ] );
+		int status = 0;
+		if( spawned == 0 )
+			waitpid( pid, &status, 0 );
+		double firstUs = -1.0, secondUs = -1.0;
+		int folder = -1, logged = -1;
+		std::sscanf( text.c_str(), "first_us %lf\nsecond_us %lf\nfolder_after_construct %d\nlogged %d", &firstUs, &secondUs, &folder, &logged );
+		const bool ran = spawned == 0 && WIFEXITED( status ) && WEXITSTATUS( status ) == 0 && logged >= 0;
+		Check( ran && firstUs >= 0.0 && firstUs < kBudgetUs,
+		       std::string( "'" ) + name + fmt( "': the process's first constructor took %.0f us, the next %.0f us (budget %.0f us)", firstUs, secondUs, kBudgetUs ) );
+		Check( ran && folder == 0, std::string( "'" ) + name + "': the log folder is " + ( folder == 1 ? "MADE" : "not made" ) + " after two constructors" );
+		Check( ran && logged == 1, std::string( "'" ) + name + "': the first line made it, after the build line (" + ( logged == 1 ? "yes" : "NO" ) + ")" );
+	}
+	nftw( base.c_str(), removeEntry, 16, FTW_DEPTH | FTW_PHYS );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
+// --cache: the Area law's solve runs when something changed, not every frame.
+//---------------------------------------------------------------------------
+/// Writes over the stack below its caller, as a host's own calls do between
+/// two of a plugin's frames.
+__attribute__( ( noinline ) ) void scribbleStack( int seed )
+{
+	volatile unsigned char junk[ 64 * 1024 ];
+	for( size_t i = 0; i < sizeof( junk ); ++i )
+		junk[ i ] = static_cast< unsigned char >( seed * 31 + static_cast< int >( i ) * 7 );
+}
+
+/// The Area law's level is a CPU solve -- 7.8 ms for a circle at Multiple
+/// 8x8 -- so the plugin keeps the last one and solves again only when the
+/// frame, the fader or the softness changed. Between two identical frames the
+/// host's own code runs on the same stack the plugin's frame was built on.
+int runCache()
+{
+	std::printf( "the Area law is solved when something changed, not every frame, whatever the host left on the stack\n\n" );
+	Rig rig;
+	if( !rig.Init( 320, 180 ) )
+		return 1;
+	plainRig( rig );
+	rig.Set( "Pattern", static_cast< float >( PAT_CIRCLE ) );
+	rig.Set( "Law", static_cast< float >( LAW_AREA ) );
+	rig.Set( "Multiple H", 2.0f );
+	rig.Set( "Multiple V", 2.0f );
+	rig.Set( "Softness", PxParamFor( 8.0 ) );
+	rig.Set( "Opacity", 0.4f );
+	if( !rig.Render( 0 ) )
+		return 1;
+	const int first = rig.plugin.StateForTest().areaSolves;
+	//The scribble goes immediately before ProcessOpenGL, after SetTime and
+	//the harness's own GL calls: they run at the same depth as the plugin's
+	//frame and would overwrite it. Scribbled any earlier, the GPU path's
+	//driver calls happen to leave the same bytes every frame and the check
+	//passed on the old, padding-comparing cache; on the software renderer it
+	//did not.
+	for( int i = 1; i <= 8; ++i )
+	{
+		rig.plugin.SetClockScaleForTest( 1.0 );
+		rig.plugin.SetTime( static_cast< double >( i ) );
+		glBindFramebuffer( GL_FRAMEBUFFER, rig.outputFBO );
+		glViewport( 0, 0, rig.width, rig.height );
+		glClear( GL_COLOR_BUFFER_BIT );
+		scribbleStack( i );
+		if( rig.plugin.ProcessOpenGL( &rig.process ) != FF_SUCCESS )
+			return 1;
+	}
+	const int same = rig.plugin.StateForTest().areaSolves - first;
+	Check( first == 1 && same == 0, fmt( "eight more frames of the same wipe, the stack scribbled between them: %.0f more solves (first frame %.0f)", same, first ) );
+	rig.Set( "Opacity", 0.6f );
+	if( !rig.Render( 9 ) )
+		return 1;
+	Negative( rig.plugin.StateForTest().areaSolves - first - same == 1, "moving the fader solves again" );
+	return failures == 0 ? 0 : 1;
+}
+
+//---------------------------------------------------------------------------
 // --cpu: the OpenFX build's copy of the shader, against the shader.
 //
 // The OpenFX build renders on the CPU through `wipe::Shade` (Pass.cpp), the
@@ -1992,9 +2741,15 @@ int runCpu()
 					return 1;
 				const Wipe::State& state = rig.plugin.StateForTest();
 
-				//The OpenFX path: no Flip-Flop, the level solved afresh.
-				Pass pass  = BeginPass( hostValuesOf( rig.plugin ), false, W, H, state.elapsedSeconds );
-				pass.level = LevelFor( pass );
+				//The OpenFX path: no Flip-Flop, the level solved afresh. The
+				//modulator's phase is the plugin's own: the FFGL build
+				//integrates it over the host's time (Timing.h) and this one
+				//instance runs settings of different Mod Speeds back to back,
+				//so it is not speed x elapsed here; --modulation holds the two
+				//equal while the speed holds still. This check is of the shader.
+				Pass pass     = BeginPass( hostValuesOf( rig.plugin ), false, W, H, state.elapsedSeconds );
+				pass.modPhase = state.modPhase;
+				pass.level    = LevelFor( pass );
 				worstLevelGap = std::max( worstLevelGap, std::fabs( pass.level - state.level ) );
 
 				const Uniforms un = UniformsFor( pass );
@@ -2517,6 +3272,13 @@ void usage()
 		"  --border          the border's width follows it too\n"
 		"  --modulation      the edge wobble is the stated sine, and it travels\n"
 		"  --flipflop        alternate transitions reverse\n"
+		"  --host            parameter 0 set BY INDEX, 0 to 1, is the wipe at that Opacity: a layout check\n"
+		"  --clock           the host's clock undeclared, in ms and in s, paced in real time: no jump\n"
+		"  --speed           turning Mod Speed changes how fast the wobble travels, not where it is\n"
+		"  --glstate         the host's GL state is as it was; a dirty host gets the same picture\n"
+		"  --construct       the process's first constructor takes microseconds and touches no disk\n"
+		"  --cache           the Area law is solved when something changed, not every frame\n"
+		"  --repeat N        draw every frame N times at the same host time, as Resolume does (1..16)\n"
 		"  --cpu             the OpenFX build's C++ shader against the GLSL, pixel for pixel\n"
 		"  --cpu-bench       the OpenFX build's CPU render at 1080p, one thread and all of them\n"
 		"  --bench           time ProcessOpenGL at 720p through 4K\n"
@@ -2609,9 +3371,27 @@ int main( int argc, char** argv )
 				return 2;
 			}
 		}
+		else if( argument == "--construct-probe" && hasNext )
+		{
+			//--construct's child: nothing may run before its constructor.
+			return runConstructProbe( argv[ i + 1 ] );
+		}
+		else if( argument == "--repeat" && hasNext )
+		{
+			char* end    = nullptr;
+			const long n = std::strtol( argv[ ++i ], &end, 10 );
+			if( end == nullptr || *end != '\0' || n < 1 || n > 16 )
+			{
+				std::fprintf( stderr, "--repeat wants a count from 1 to 16\n" );
+				return 2;
+			}
+			gRepeat = static_cast< int >( n );
+		}
 		else if( argument == "--names" || argument == "--mixer" || argument == "--ends" || argument == "--edge"
 		         || argument == "--area" || argument == "--softness" || argument == "--border"
-		         || argument == "--modulation" || argument == "--flipflop" || argument == "--cpu" )
+		         || argument == "--modulation" || argument == "--flipflop" || argument == "--cpu"
+		         || argument == "--host" || argument == "--clock" || argument == "--speed" || argument == "--glstate"
+		         || argument == "--construct" || argument == "--cache" )
 			check = argument;
 		else if( argument == "--cpu-bench" )
 			check = argument;
@@ -2633,6 +3413,8 @@ int main( int argc, char** argv )
 		return runList();
 	if( check == "--names" )
 		return runNames();
+	if( check == "--construct" )
+		return runConstruct();
 	if( check == "--cpu-bench" )
 		return runCpuBench( frames > 1 ? frames : 15 );
 
@@ -2673,6 +3455,16 @@ int main( int argc, char** argv )
 		result = runFlipFlop();
 	else if( check == "--cpu" )
 		result = runCpu();
+	else if( check == "--host" )
+		result = runHost();
+	else if( check == "--clock" )
+		result = runClock();
+	else if( check == "--speed" )
+		result = runSpeed();
+	else if( check == "--glstate" )
+		result = runGLState();
+	else if( check == "--cache" )
+		result = runCache();
 	else if( wantBench )
 		result = runBench( frames > 1 ? frames : 60, fps );
 	else if( wantPipe )

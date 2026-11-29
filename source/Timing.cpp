@@ -29,6 +29,7 @@ double Clock::Tick()
 	if( wallStart_ < 0.0 )
 		wallStart_ = wallNow;
 
+	const double previousRaw = lastRaw_;
 	if( scale_ == 0.0 && raw_ >= 0.0 && lastRaw_ >= 0.0 && lastWall_ >= 0.0 )
 	{
 		const double hostDelta = raw_ - lastRaw_;
@@ -54,18 +55,45 @@ double Clock::Tick()
 
 	//Until the unit is settled -- and for a host that never calls SetTime --
 	//run on the real clock: wrong in origin but right in rate.
-	const double seconds = ( raw_ >= 0.0 && scale_ != 0.0 ) ? raw_ * scale_ : wallNow - wallStart_;
+	const bool onHost    = raw_ >= 0.0 && scale_ != 0.0;
+	const double seconds = onHost ? raw_ * scale_ : wallNow - wallStart_;
 
 	//The epoch. Everything downstream is a difference, so the absolute value
 	//of the host's clock never reaches the arithmetic -- see Timing.h.
 	if( !epochSet_ )
 	{
-		epoch_    = seconds;
-		epochSet_ = true;
+		epoch_     = seconds;
+		epochSet_  = true;
+		epochHost_ = onHost;
+	}
+	else if( onHost != epochHost_ )
+	{
+		//The clock just changed source -- in Resolume, the frame the unit vote
+		//settles, four or five frames in. The epoch was taken on the wall
+		//clock, from zero, so without this `elapsed` would jump to the host's
+		//absolute time and the modulator with it. Carry on from where the old
+		//source left off, by this frame's own step on the NEW clock: a step
+		//taken across the two clocks would be meaningless.
+		const double step = ( onHost && previousRaw >= 0.0 && raw_ > previousRaw ) ? ( raw_ - previousRaw ) * scale_ : 0.0;
+		epoch_     = seconds - ( elapsed + step );
+		epochHost_ = onHost;
 	}
 
 	elapsed = seconds - epoch_;
 	return elapsed;
+}
+
+double Phase::Advance( double elapsedSeconds, double cyclesPerSecond )
+{
+	if( !started_ )
+	{
+		cycles_  = ModPhase( elapsedSeconds, cyclesPerSecond );
+		started_ = true;
+	}
+	else
+		cycles_ = PositiveMod( cycles_ + cyclesPerSecond * ( elapsedSeconds - lastElapsed_ ), 1.0 );
+	lastElapsed_ = elapsedSeconds;
+	return cycles_;
 }
 
 double PositiveMod( double value, double period )

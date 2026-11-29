@@ -17,13 +17,26 @@
       six days -- a 32-bit float can no longer represent consecutive
       milliseconds at all. Anything computed from an absolute host time in
       float stops moving. So time here is kept **frame-relative**: the first
-      settled reading becomes the epoch, everything downstream is `now -
-      epoch`, and the reduction to a phase happens in **double** before any
-      float ever sees it.
+      reading becomes the epoch, everything downstream is `now - epoch`, and
+      the reduction to a phase happens in **double** before any float ever
+      sees it. Until the unit is settled that reading is the wall clock's, so
+      the epoch is moved on the frame the host's clock takes over, and
+      `elapsed` carries on by that frame's own step on the host's clock
+      instead of jumping to the host's absolute time (about 88,000 s on a Mac
+      Arena a minute after launch, measured on genlock). `wptest --clock`.
 
     What the shader is handed is never a time. It is a phase already reduced
     into [0, 1), so the float it arrives in has its full precision available
     for the part that matters.
+
+    And the FFGL build's phase is **integrated**, not `speed x elapsed`: each
+    new host instant adds the speed times the time since the last one (see
+    `Phase`). The two agree while Mod Speed holds still; when it moves, the
+    product jumps by the change times the whole elapsed time -- ten minutes
+    in, one step of the slider was 2.4 cycles, so turning the knob made the
+    wobble leap about at random. A repeated draw of the same instant adds
+    nothing. The OpenFX build keeps `ModPhase( frame time, speed )`, because
+    an OpenFX host renders frames alone, out of order, on several threads.
 */
 namespace wipe::timing
 {
@@ -86,14 +99,39 @@ private:
 	double scale_      = 0.0;
 	double epoch_      = 0.0;
 	bool epochSet_     = false;
+	bool epochHost_    = false;///< whether the epoch is on the host's clock or the wall's
 	int secondsVotes_  = 0;
 	int millisVotes_   = 0;
 	double elapsed     = 0.0;
 };
 
 /// The modulator's phase, in cycles, reduced into [0, 1). Reduced in double,
-/// from an elapsed time that is already frame-relative.
+/// from an elapsed time that is already frame-relative. The OpenFX build's
+/// phase: a function of the frame's time alone.
 double ModPhase( double elapsedSeconds, double cyclesPerSecond );
+
+/// The FFGL build's phase: a free-running oscillator whose speed can be
+/// turned while it runs. Each call adds `cyclesPerSecond` times the elapsed
+/// time since the previous call, so moving the speed changes the RATE from
+/// that frame on and never the phase already reached. A call at the same
+/// elapsed time -- Resolume drawing one instant for its preview, its output
+/// and a thumbnail -- adds nothing. While the speed holds still it is
+/// `ModPhase( elapsed, speed )`.
+class Phase
+{
+public:
+	double Advance( double elapsedSeconds, double cyclesPerSecond );
+
+	double Cycles() const
+	{
+		return cycles_;
+	}
+
+private:
+	double cycles_      = 0.0;///< in [0, 1)
+	double lastElapsed_ = 0.0;
+	bool started_       = false;
+};
 
 /// A positive remainder. `fmod` keeps the sign of the numerator, so a
 /// negative rate -- or a host that scrubs backwards -- would otherwise put

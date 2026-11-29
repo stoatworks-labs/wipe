@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 project(Wipe
-    VERSION 0.2.0
+    VERSION 0.2.1
     LANGUAGES CXX
 )
 
@@ -101,6 +101,7 @@ add_library(wipe_core OBJECT
     source/StoatworksAboutParams.h
     source/Diag.h
     source/Diag.cpp
+    source/GLState.h
     source/Shaders.h
     source/Shaders.cpp
     source/Wipe.h
@@ -202,6 +203,12 @@ if(WIPE_BUILD_TOOLS AND APPLE)
     add_test(NAME border     COMMAND wptest --border)
     add_test(NAME modulation COMMAND wptest --modulation)
     add_test(NAME flipflop   COMMAND wptest --flipflop)
+    add_test(NAME host       COMMAND wptest --host)
+    add_test(NAME clock      COMMAND wptest --clock)
+    add_test(NAME speed      COMMAND wptest --speed)
+    add_test(NAME glstate    COMMAND wptest --glstate)
+    add_test(NAME construct  COMMAND wptest --construct)
+    add_test(NAME cache      COMMAND wptest --cache)
     add_test(NAME cpu        COMMAND wptest --cpu)
 endif()
 

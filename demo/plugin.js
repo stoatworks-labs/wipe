@@ -22,8 +22,8 @@
  *     `...FromParam`), Waveform.cpp (`Derive`, `EdgeLevel`, and the whole
  *     Area law: the half-plane, polygon, disc and wedge clipping, the lattice
  *     preparation, the adaptive Simpson band integral and the bisection) and
- *     Timing.cpp's `ModPhase`; this file holds the Flip-Flop and area-cache
- *     logic of `Wipe::ProcessOpenGL`. Nothing checks that port but a reader.
+ *     Timing.cpp's `ModPhase` and `Phase`; this file holds the Flip-Flop,
+ *     modulator and area-cache logic of `Wipe::ProcessOpenGL`. Nothing checks that port but a reader.
  *     A lattice with the soft edge up is solved in area-worker.js rather
  *     than in line (see "the level" below). The
  *     matrix's Feistel order is NOT ported: it runs in the shader only, as it
@@ -35,8 +35,11 @@
  *
  * Opacity is a slider on this page. In Resolume it is not: a mixer parameter
  * named Opacity is bound to the LAYER's opacity fader (measured on genlock and
- * on Wipe in Arena 7.27.1), so the fader drives the wipe and the mixer's own
- * Opacity control is overridden. The page says that too.
+ * on Wipe in Arena 7.27.1), and a transition drives it by that name too (Wipe,
+ * Arena 7.29 on the Mac). Arena hides a mixer's first parameter, and the fader
+ * is the one control that may stay hidden, so Opacity is first: the layer's
+ * fader, or a transition, drives the wipe and the mixer's own Opacity control
+ * is not shown. The page says that too.
  */
 
 import { mountDemo } from './vendor/demo.js';
@@ -48,7 +51,7 @@ import {
   LAW_AREA, LAW_COUNT,
   softnessPxFromParam, borderWidthPxFromParam, borderSoftnessPxFromParam, rotationRadiansFromParam,
   aspectFromParam, modAmountPxFromParam, modFrequencyFromParam, modSpeedHzFromParam, multipleFromParam,
-  optionIndex, derive, prepare, edgeLevel, softArea, areaLevel, modPhase,
+  optionIndex, derive, prepare, edgeLevel, softArea, areaLevel, Phase,
 } from './waveform.js';
 
 //---------------------------------------------------------------------------
@@ -296,9 +299,15 @@ const multipleOf = (index) => multipleFromParam(Math.round(index) + 1);
 const px = (v) => `${(clamp01(v) * PX_MAX).toFixed(1)} px`;
 
 const PARAMS = [
-  // Index 0, which Resolume Arena does not show for a mixer: on, for ever.
+  // Index 0, which Resolume Arena does not show for a mixer; it drives Opacity by name.
+  { id: 'opacity', name: 'Opacity', type: 'standard', default: 0.5, group: 'Fader',
+    display: (v) => `${(clamp01(v) * 100).toFixed(1)}% B`,
+    hint: 'The fader: 0 is A, the layer below, 1 is B, this layer. In Resolume it is the mixer’s first parameter, which Arena does not show, and Arena drives it by its name, from the layer’s opacity fader and from a transition’s progress; here it is a slider.' },
+  { id: 'law', name: 'Law', type: 'option', elements: LAW_NAMES, default: 0, group: 'Fader',
+    hint: 'Edge: the hardware’s law, the comparator level linear in the fader. Area: the level solved so the (soft) B area is exactly the fader. The line under the picture shows both.' },
+
   { id: 'aspectComp', name: 'Aspect Comp', type: 'boolean', default: 1, group: 'Pattern',
-    hint: 'Scales the pattern’s horizontal axis by the picture’s aspect, so a circle is round rather than the ellipse an uncompensated generator drew. Index 0: Resolume Arena does not show a mixer’s first parameter, so in Arena this is on and stays on.' },
+    hint: 'Scales the pattern’s horizontal axis by the picture’s aspect, so a circle is round rather than the ellipse an uncompensated generator drew.' },
   { id: 'pattern', name: 'Pattern', type: 'option', elements: PATTERN_NAMES, default: PAT_HORIZONTAL, group: 'Pattern',
     hint: 'Which waveform the comparator sees: the two ramps, the two ramps combined by NAM (box) or added (diamond), the two parabolas added (circle), the angle (clock), or a per-cell rank (matrix).' },
   { id: 'reverse', name: 'Reverse', type: 'boolean', default: 0, group: 'Pattern',
@@ -306,11 +315,6 @@ const PARAMS = [
   { id: 'flipFlop', name: 'Flip-Flop', type: 'boolean', default: 0, group: 'Pattern',
     hint: 'Each arrival of the fader at one end from the other flips the direction, so the next transition runs back the way it came. Drag Opacity all the way to 1, then all the way to 0, to see it.' },
 
-  { id: 'opacity', name: 'Opacity', type: 'standard', default: 0.5, group: 'Fader',
-    display: (v) => `${(clamp01(v) * 100).toFixed(1)}% B`,
-    hint: 'The fader: 0 is A, the layer below, 1 is B, this layer. In Resolume this is bound to the LAYER’s opacity fader and the mixer’s own control is overridden; here it is a slider.' },
-  { id: 'law', name: 'Law', type: 'option', elements: LAW_NAMES, default: 0, group: 'Fader',
-    hint: 'Edge: the hardware’s law, the comparator level linear in the fader. Area: the level solved so the (soft) B area is exactly the fader. The line under the picture shows both.' },
 
   { id: 'softness', name: 'Softness', type: 'standard', default: 0, group: 'Edge', display: px,
     hint: 'The comparator’s gain, in output pixels measured on the horizontal ramp. Every other pattern’s edge follows its own slope from there, so a circle is softer near its middle.' },
@@ -362,7 +366,10 @@ function createRenderer(gl, quad) {
   const program = new Program(gl, VERTEX, WIPE, 'wipe');
   const clipB = new SourceRenderer(gl, quad);
 
-  // The plugin's per-instance state: Flip-Flop's memory and the Area cache.
+  // The plugin's per-instance state: Flip-Flop's memory, the modulator's
+  // integrated phase and the Area cache.
+  const modulator = new Phase();
+  let lastTime = null;
   let lastEnd = -1;
   let flipped = false;
   let transitions = 0;
@@ -428,7 +435,12 @@ function createRenderer(gl, quad) {
       const borderSoftW = borderSoftnessPxFromParam(P('borderSoftness')) * derived.unitsPerPixel;
       const modW = modAmountPxFromParam(P('modAmount')) * derived.unitsPerPixel;
       const modFreq = modFrequencyFromParam(P('modFrequency'));
-      const phase = modPhase(time, modSpeedHzFromParam(P('modSpeed')));
+      // Integrated, as the plugin does (Timing.cpp's Phase). Restart sends the
+      // page's clock back to 0, which Resolume's never does: start over there,
+      // as a fresh instance would.
+      if (lastTime !== null && time < lastTime) modulator.reset();
+      lastTime = time;
+      const phase = modulator.advance(time, modSpeedHzFromParam(P('modSpeed')));
 
       //-------------------------------------------------------- the level
       //
@@ -601,12 +613,12 @@ const mounted = mountDemo({
 
   differences: [
     'Two inputs, both generated here. The kit this page is built on hands a demo one input; Wipe is the first mixer in the suite, so B is rendered by a second copy of the kit’s own clip generator at the same raster and on the same clock. “Use my own…” replaces A only.',
-    'Opacity is a slider. In Resolume Arena a mixer parameter named Opacity is bound to the layer’s opacity fader (measured on Wipe in Arena 7.27.1): the fader drives the wipe and writes to the mixer’s own Opacity are overridden. Arena also hides a mixer’s first parameter, which is why Aspect Comp is first and on — here it is shown, because a browser does not hide it.',
+    'Opacity is a slider. In Resolume Arena a mixer parameter named Opacity is bound to the layer’s opacity fader (measured on Wipe in Arena 7.27.1), and a transition drives it by that name too (Arena 7.29): the fader drives the wipe and writes to the mixer’s own Opacity are overridden. Arena also hides a mixer’s first parameter, and the fader is the one control that may stay hidden, which is why Opacity is first; here it is shown, because a browser does not hide it.',
     'Both MaxUVs are 1. Resolume hands a mixer two textures that are padded and usually of different sizes, and the shader applies each input’s own MaxUV — the arrangement the plugin’s --mixer check exists for. The page’s textures are unpadded, so that half of the shader runs with nothing to correct. A file of your own does arrive at its own size, so the two half-texel clamps differ then.',
     'The CPU half is a port, and nothing checks it but a reader. Controls.cpp, Waveform.cpp’s frame, Edge law and the closed-form Area law (the polygon, disc and wedge clipping, the lattice, the adaptive Simpson band integral and the bisection), Timing.cpp’s modulator phase and ProcessOpenGL’s Flip-Flop and cache are translated to JavaScript by hand. The shaders are checked: demo/tools/check_shaders.py fails the repository’s verify script if a character drifts from source/Shaders.cpp.',
     'Area law is solved in line and cached on the same inputs, as the plugin does, with one exception: a lattice (Box, Diamond or Circle with a Multiple above 1) with the soft edge up costs this port up to a couple of seconds a solve, so it runs in a worker and the picture keeps the previous level until the answer lands. The plugin blocks its render thread instead; the line under the picture says whenever the page is waiting.',
     'The line under the picture is not the plugin. It reports the level the plugin’s code chose and reads the B area back out of the plugin’s own SoftArea at that level — so Edge law shows an area that is not the fader and Area law shows one that is. The plugin draws no such thing.',
-    'The clock is the page’s, in seconds, handed straight to the modulator’s phase. The plugin works out its host’s clock unit by watching it (Resolume sends milliseconds) and keeps time frame-relative so a six-day session does not freeze the sine; none of that is exercised here. Restart puts the phase back to zero.',
+    'The clock is the page’s, in seconds, and the modulator’s phase is integrated over it as the plugin integrates it, so turning Mod Speed changes how fast the wobble travels and not where it is. The plugin works out its host’s clock unit by watching it (Resolume sends milliseconds) and keeps time frame-relative so a six-day session does not freeze the sine; none of that is exercised here. Restart puts the phase back to zero.',
     'The About block — a text line and link buttons for the host’s panel — is absent: a web page has links of its own. Wipe has no audio path, so nothing here is missing for want of one.',
     'Nothing here is measured. The plugin’s numerical proof — hard edges on their column bitwise, soft edges integrated to 0.0000 px, every pattern’s B area within a pixel of the fader in Area law on two renderers, a circle’s edge widening as the parabola predicts — is tools/wptest in the repository, and that harness, not this page, is the reason to believe the maths.',
   ],
