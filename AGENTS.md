@@ -118,7 +118,7 @@ systematic and does not average out.
 | `--modulation` travel | **0.02/16 rad** | The edge moves by −m sin( 2πfv − 2πφ ), so its fitted phase is π − 2πφ and a quarter second at 1 Hz is −π/2 = 3π/2 mod 2π. Asserted against that AND against the plugin's own reduced phase (0.250000). |
 | `--flipflop` | **zero bytes**, four transitions | Each arrival at an end from the other end flips the direction; the box after an odd transition is the Reverse-on box bitwise, after an even one the Reverse-off box. The first arrival counts for nothing; with Flip-Flop off nothing counts. |
 | `--names` | **0** names over 16 characters, **0** used twice, index 0 `Opacity` (standard, default 0.5), ids 0..20 in order | FFGL's 16-byte name. Arena keys saved values by name, so a duplicate makes one control unreachable. The order is pinned by a table of **literal** ids, because everything else in the harness looks a control up by name or by its enum, which move with the code and would pass any reorder. |
-| `--host` (v0.2.1) | **zero codes**, 11 positions × 2 laws × 2 rasters | Index 0 set **by index**, 0 to 1 in tenths, against a second instance whose `Opacity` is set by name, on a soft circle (Aspect Comp is what keeps it round, so a fader that moved Aspect Comp instead would show). At 0 it is A and at 1 B, bitwise, and every tenth moves the picture. A layout check for any host that drives a mixer's first parameter by index; Arena does not, it drives `Opacity` by name. Run against v0.2.0's order, the check reports the wipe standing at its default half way while the circle goes elliptical below 0.5: the harness setting Aspect Comp by index, not something Arena did. Negative control: the reference moves with its Opacity too, so "the same" cannot pass by both standing still. |
+| `--host` (v0.2.1) | **one code on at most 8 bytes of a frame**, 11 positions × 2 laws × 2 rasters; zero on this Mac's GPU and its software renderer | Index 0 set **by index**, 0 to 1 in tenths, against a second instance whose `Opacity` is set by name, on a soft circle (Aspect Comp is what keeps it round, so a fader that moved Aspect Comp instead would show). At 0 it is A and at 1 B, bitwise, and every tenth moves the picture. A layout check for any host that drives a mixer's first parameter by index; Arena does not, it drives `Opacity` by name. Run against v0.2.0's order, the check reports the wipe standing at its default half way while the circle goes elliptical below 0.5: the harness setting Aspect Comp by index, not something Arena did. Negative controls: the reference moves with its Opacity too, so "the same" cannot pass by both standing still; and a fader one tenth away moves at least 2,250 bytes by more than one code (320×180, Edge law), so the allowance of 8 cannot hide a fader that is anywhere else. The allowance is for a renderer that does not repeat itself: see the trap "GitHub's runner does not draw the same frame twice". Mutation-checked: driving index 2 instead fails all four cases, 247 codes on 93,748 bytes or more. |
 | `--clock` (v0.2.1) | the unit settles; every step in [0, 0.25 s); `elapsed` < 1 s after 24 frames; on the host's step to **1e-9** once settled | The unit left to the vote, as a host leaves it, so the 24 frames are paced in real time at 60 fps (the vote compares the host's step with the wall). From 88,113,550 ms (genlock's reading of a Mac Arena 7.29 a minute after launch) and again in seconds. 0.25 s is a scheduler's worst step with room; 1e-9 against ~1e-11, a step through an 88,113 s offset in double. v0.2.0 jumped to the host's absolute time on the frame the unit settled. No pixels, no negative control. |
 | `--speed` (v0.2.1) | the phase moves by one frame at the new speed to **1e-9** cycles; the fitted edge by the same within 0.02/16 rad, amplitude within 0.02 px | 600 s at 1 Hz, then Mod Speed 0.25 → 0.251 (1 → 1.004 Hz) for one frame. `--modulation`'s fit and tolerances, Mod Frequency 0.5 (four cycles). Negative control: speed × elapsed, v0.2.0's phase, is more than 0.01 cycles off (it is 2.4). |
 | `--glstate` (v0.2.1) | every piece of the host's state equal after InitGL and after each draw; **zero codes** against a clean context | A dirty host: its own program, vertex array, array buffer and textures on every unit the plugin binds, unit 3 active, the read framebuffer, viewport, clear colour, both alignments and the blend equation. InitGL on a second instance, then five draws: bindings only, additive blending left on, a scissor over a quarter of the picture, every face culled, all at once. Negative control: the framebuffer held another picture before the draw. 320×180. |
@@ -168,7 +168,8 @@ check:
   lattice are not in it.
 - `--flipflop`: yes — bitwise comparison of two renders of the same plugin.
 - `--host`, `--cache` and verify.sh's repeat step: yes — the same plugin
-  against itself, bitwise, or a count of solves.
+  against itself, or a count of solves. `--host` allows one code on 8 bytes,
+  because GitHub's runner does not draw the same frame twice (see the trap).
 - `--glstate`: this driver only; GL state is API, not raster, and its picture
   half is the same plugin against itself.
 - `--speed`: as `--modulation`.
@@ -198,6 +199,24 @@ towards A and narrowing every measured width by 1.7%. Two comparators of
 different gain at one level really do that on hardware. The shader now skips
 the second comparator when `BorderW` is 0. Found by `--edge`'s integral, which
 is why that check integrates rather than eyeballs.
+
+**GitHub's runner does not draw the same frame twice.** `--host` asked for two
+instances to agree bitwise, passed here on the GPU and on
+`WPTEST_RENDERER=software` (35 runs, no failure), and failed both of v0.2.1's
+pushes to main on the GPU-less macos-15 runner by one code. A diagnostic build
+there (run 47543733547, forty passes of `--host`) showed ONE instance,
+re-drawing the same frame with the same level to 17 digits, differing from its
+own first render by one code on one or two bytes: always the same few pixels of
+the soft edge (477,219 and 480,62 at 640×360; 231,54 and 241,139 at 320×180),
+landing either side of a rounding step from run to run. So this is the one
+place `WPTEST_RENDERER=software` here does NOT reproduce the runner; why the
+runner's renderer does it was not found. The check now allows one code on 8
+bytes of a frame, with a negative control that a fader a tenth away moves
+hundreds of times that. Nothing in `source/` changed. `--flipflop` compares
+renders bitwise too and has never failed there; its picture is a hard-edged
+box on flat fields, which has no value near a rounding step. If it goes red by
+a single code on the runner and nowhere else, this is the first thing to rule
+out.
 
 **The software renderer's `uv` is good to 1 part in 10^5, and 1e-5 of the
 picture is more than a pixel.** CI's first runs failed `--area` on GitHub's

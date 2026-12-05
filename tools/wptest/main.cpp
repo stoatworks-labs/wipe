@@ -1768,6 +1768,28 @@ int runFlipFlop()
 /// where index 0 was Aspect Comp, this check reports the wipe standing still
 /// at its default half way while the circle turns into an ellipse below 0.5.
 /// That is the harness setting Aspect Comp by index; Arena never did.
+///
+/// "The same picture" is not bitwise, because a renderer need not repeat
+/// itself. On GitHub's GPU-less macOS runner ONE instance, drawing the same
+/// frame twice, differed from itself by one code on one or two bytes of a
+/// soft edge (run 47543733547: same level to 17 digits, the same pixels
+/// from run to run). So two pictures are the same when no byte is more than
+/// one code off and at most kHostFlickerBytes are off at all; this Mac's GPU
+/// and its software renderer both give zero. The negative control is that a
+/// fader one tenth away moves a hundred times that many bytes by more than
+/// one code, so the allowance cannot hide a fader that is anywhere else.
+constexpr int kHostFlickerBytes = 8;
+
+/// How many bytes differ by more than `codes`.
+int bytesDifferingBy( const Image& a, const Image& b, int codes )
+{
+	int n = 0;
+	for( size_t i = 0; i < a.size() && i < b.size(); ++i )
+		if( std::abs( static_cast< int >( a[ i ] ) - static_cast< int >( b[ i ] ) ) > codes )
+			++n;
+	return n;
+}
+
 int runHost()
 {
 	std::printf( "Parameter 0, set BY INDEX from 0 to 1, must be the wipe at that Opacity: a layout check for a host that drives a mixer's first parameter by index\n\n" );
@@ -1792,7 +1814,8 @@ int runHost()
 		{
 			driven.Set( "Law", static_cast< float >( law ) );
 			reference.Set( "Law", static_cast< float >( law ) );
-			int worst = 0, still = 0, refStill = 0;
+			int worst = 0, worstBytes = 0, still = 0, refStill = 0;
+			int leastMoved = std::numeric_limits< int >::max();
 			bool atA = false, atB = false;
 			Image previous, previousRef;
 			for( int k = 0; k <= 10; ++k )
@@ -1803,7 +1826,10 @@ int runHost()
 				if( !driven.Render( k ) || !reference.Render( k ) )
 					return 1;
 				const Image got = driven.Pixels(), want = reference.Pixels();
-				worst = std::max( worst, maxByteDifference( got, want ) );
+				worst      = std::max( worst, maxByteDifference( got, want ) );
+				worstBytes = std::max( worstBytes, bytesDifferingBy( got, want, 0 ) );
+				if( k > 0 )
+					leastMoved = std::min( leastMoved, bytesDifferingBy( want, previousRef, 1 ) );
 				if( k == 0 )
 					atA = maxByteDifference( got, aCard ) == 0;
 				if( k == 10 )
@@ -1816,10 +1842,13 @@ int runHost()
 				previousRef = want;
 			}
 			const std::string label = fmt( "%.0fx%.0f, ", W, H ) + kLawNames[ law ] + " law: ";
-			Check( worst == 0, label + fmt( "index 0 at 0, 0.1 .. 1 IS the wipe at that position, bitwise (worst %.0f codes)", worst ) );
+			Check( worst <= 1 && worstBytes <= kHostFlickerBytes,
+			       label + fmt( "index 0 at 0, 0.1 .. 1 IS the wipe at that position (worst %.0f codes, on %.0f bytes of a frame; allowed 1 on %.0f)", worst, worstBytes, kHostFlickerBytes ) );
 			Check( atA && atB, label + "index 0 at 0 is A and at 1 is B, bitwise" );
 			Check( still == 0, label + fmt( "every tenth of index 0 moves the picture (%.0f of 10 did not)", still ) );
 			Negative( refStill == 0, label + "the reference moves with its Opacity too, so 'the same' cannot pass by both standing still" );
+			Negative( leastMoved >= 100 * kHostFlickerBytes,
+			          label + fmt( "a fader one tenth away moves at least %.0f bytes by more than one code, so the allowance of %.0f cannot hide it", leastMoved, kHostFlickerBytes ) );
 		}
 	}
 	return failures == 0 ? 0 : 1;
