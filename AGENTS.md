@@ -14,7 +14,7 @@ through REST, listed among the layer blend modes, 25 controls from Law,
 Opacity (index 0) hidden, Aspect Comp listed and reachable, Pattern and Aspect
 Comp read back what was set; through logging builds, the layer's fader and a
 transition reach Opacity by name. The picture is unwatched (see "v0.2.1 in
-Arena" below). v0.2.1 on Windows: WINDOWS_PENDING.
+Arena" below). v0.2.1 on Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 genlock, the fleet's first mixer, was measured in Arena 7.27.1 (Windows,
 2026-09-23), and this build was corrected to what that session measured; Wipe
 itself was then probed in the same Arena the same day — see "What genlock
@@ -286,7 +286,7 @@ Each was a real defect in v0.2.0, and each now has a check. All of it is
 proven by the harness against what Arena does, not yet watched in Arena. On
 macOS, Arena 7.29 confirms the index-0 half: over REST, Opacity hidden and
 Aspect Comp listed; through logging builds, the fader and a transition reach
-Opacity by name. Windows: WINDOWS_PENDING.
+Opacity by name. Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 
 **Arena hides a mixer's index 0, so only the fader may sit there.** Arena does
 not show a mixer's first parameter, on its panel or over REST, so nothing there
@@ -456,7 +456,7 @@ also index 0, which Arena hides (next). A transition drives it by the same
 name: logging builds in Arena 7.29 on macOS saw the layer's fader and a
 transition both reach `Opacity`, at index 4 in v0.2.0 and at index 0 in
 v0.2.1. The picture is unwatched: REST can't show a mixer's picture.
-Windows: WINDOWS_PENDING.
+Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 
 **Index 0 is the fader, `Opacity` (v0.2.1).** Arena does not expose a mixer's
 first parameter — measured on genlock, whose Key Source (id 0) was absent from
@@ -473,7 +473,7 @@ name. `wptest --names` pins the order by literal id, `--host` sets index 0 by
 index (a layout check, not something Arena does), and `verify.sh`'s oxbow step
 asserts `[ 0] Opacity`. Arena 7.29 on macOS hides index 0, lists the other 25
 from Law, and drives `Opacity` there from the layer's fader and a transition
-(Windows: WINDOWS_PENDING). Aspect Comp is now reachable in Resolume (listed on macOS,
+(Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there). Aspect Comp is now reachable in Resolume (listed on macOS,
 and it reads back what REST sets), so the ellipse is a setting there too.
 
 **Reverse mirrors W within its range**, `wMin + wMax − W`, rather than
@@ -575,7 +575,7 @@ logged every value Arena wrote (2026-11-29) showed the layer's opacity fader
 and a 3 s SW Wipe transition both reaching Opacity; in v0.2.0 the same reached
 Opacity at index 4, while Aspect Comp at index 0 was written once at load and
 never again. **Not checked:** the picture. Nobody has watched it, and REST
-can't serve a mixer's picture. On Windows: WINDOWS_PENDING.
+can't serve a mixer's picture. On Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 Beyond that, what has run is the harness and verify.sh: `oxbow probe` reads SW Wipe, WP01,
 a MIXER with two inputs, parameter 0 Opacity, and ofxprobe loads the OpenFX
 bundle with the Transition and General contexts and renders it (below).
@@ -650,7 +650,7 @@ struct").
   layer's fader and a transition reach Opacity. The integrated Mod Speed, the
   clock rebase, the Area cache, `HostGLState` and the quiet constructor are
   proven by the harness against what Arena does, not watched in it, and nobody
-  has watched the wipe the fader or a transition makes. Windows: WINDOWS_PENDING.
+  has watched the wipe the fader or a transition makes. Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 - **The checks have held on one other rasteriser only.** The tolerances are
   derived and the "would this hold" list above is argued. On CI's GPU-less
   macOS runner every suite passes, once `--area` allowed for the GL spec's
@@ -679,7 +679,7 @@ struct").
    Wipe's `Opacity`, and a write to the mixer's own was overridden. A
    transition drives it too, by name: at index 4 in v0.2.0 and at index 0 in
    v0.2.1 (logging builds, Arena 7.29 on macOS, 2026-11-29; Windows
-   WINDOWS_PENDING). Still open: the picture a transition makes, which nobody
+   Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there). Still open: the picture a transition makes, which nobody
    has watched, and whether the autopilot moves it.
 2. **Should there be a wipe limit?** A control that stops the wipe short at
    full fader — a split-screen or a spotlight — is what `Size` would have

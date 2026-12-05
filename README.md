@@ -11,7 +11,7 @@
 > **two** inputs at two different resolutions, and checks each claim against a closed form: a
 > hard edge lands on its column **bitwise**, and a circle's soft edge widens towards its centre
 > as the parabola predicts. v0.2.1 on Windows:
-> WINDOWS_PENDING. The OpenFX build, a **transition**, works on the Edit page of
+> Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there. The OpenFX build, a **transition**, works on the Edit page of
 > **DaVinci Resolve 21.1** (checked by the lead, 2026-10-03) and hasn't been tried in Vegas, Nuke
 > or Natron. The numbers are under [Status](#status). Check it in your own rig before you trust
 > it in a show.
@@ -333,7 +333,7 @@ the Resolume build:
   version load the same. Aspect Comp now shows in Resolume's panel (Arena
   7.29 on macOS lists it and takes a value), and test builds in the same Arena
   saw the layer's opacity fader and a transition reach Opacity. Nobody has
-  watched the picture there. Windows: WINDOWS_PENDING.
+  watched the picture there. Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 - **Turning Mod Speed while the wobble runs changes its speed smoothly.**
   Before, the edge jumped: ten minutes in, a small turn of the knob moved the
   wobble by whole cycles. The OpenFX build keeps its phase as speed × time, so
@@ -422,7 +422,7 @@ Comp, then index 0**: Arena hides a mixer's first parameter, as it hid
 genlock's, so Aspect Comp couldn't be reached. That's why v0.2.1 puts Opacity
 there instead. No frame of the mixer's output was captured
 (Arena's REST doesn't serve a mixer's picture), so I'm not claiming it renders
-correctly inside Resolume. v0.2.1 on Windows: WINDOWS_PENDING.
+correctly inside Resolume. v0.2.1 on Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 
 **Not done, and it's a long list.** On macOS Resolume has only run Wipe under
 its REST API and logging test builds, and nobody has looked at its picture

@@ -38,7 +38,7 @@ rather than captured from Resolume.*
 > Mode, is driven by the layer's opacity fader and hides only its first control, which was then
 > Aspect Comp. That was on software rendering, and nobody has captured a picture of it inside
 > Resolume, so it hasn't been shown to render correctly there yet. v0.2.1 on Windows:
-> WINDOWS_PENDING.
+> Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 > The rest of what it assumes about how Resolume treats a mixer was measured on
 > Genlock, the fleet's first mixer.
 > **Try it on a spare layer first**, and please tell me about anything that misbehaves.
@@ -109,7 +109,7 @@ transitions too. A transition drives the wipe: Resolume drives the control named
 Opacity with the transition's progress, as it does with the layer's fader
 (measured in Arena 7.29 on macOS). Nobody has watched the picture a transition
 makes inside Resolume yet (Windows:
-WINDOWS_PENDING), so try it before a show.
+Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there), so try it before a show.
 
 The defaults are a plain hard **Horizontal** wipe: at half way this layer fills
 the left half and the layer below the right half, and as the fader rises the edge
@@ -190,7 +190,7 @@ on Genlock and on Wipe in Arena 7.27.1 on Windows. In Arena 7.29 on macOS, test
 builds that logged what Arena wrote saw the layer's fader and a transition both
 reach Opacity, in v0.2.1 and in v0.2.0 too; v0.2.1's Opacity is hidden and the
 other 25 controls are listed. Nobody has watched the picture there yet.
-Windows: WINDOWS_PENDING. Whether the autopilot moves it hasn't been tried.)
+Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there. Whether the autopilot moves it hasn't been tried.)
 
 Resolume saves a mixer's settings by name, so a composition saved with an older
 version of Wipe loads with the same look, although the controls have moved.
@@ -464,7 +464,7 @@ Multiples at 8 in Area law.
 - **The fader is the layer's opacity, or the transition.** In Resolume, Opacity
   can't be set or automated separately. A transition drives it in Arena 7.29 on
   macOS (measured with test builds); the picture it makes hasn't been watched
-  inside Resolume (Windows: WINDOWS_PENDING). Whether the autopilot moves it
+  inside Resolume (Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there). Whether the autopilot moves it
   hasn't been tried.
 - **Flip-Flop doesn't alternate under a transition** (see [Pattern](#pattern)).
 - **Nobody has seen its picture inside Resolume.** On macOS, Arena 7.29 has only

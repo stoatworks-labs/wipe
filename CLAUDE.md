@@ -14,7 +14,7 @@ over REST, listed as a blend mode, 25 controls from Law, Opacity (index 0)
 hidden, Aspect Comp listed and reachable, Pattern and Aspect Comp read back what
 was set; logging builds saw the layer's fader and a transition reach Opacity by
 name; the picture never watched (REST can't serve a mixer's). v0.2.1 on
-Windows: WINDOWS_PENDING.
+Windows: Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there.
 
 Read `AGENTS.md` before changing the waveforms, the level laws, or any
 tolerance in the harness. Read `~/dev/genlock/AGENTS.md` (the fleet's account
@@ -254,7 +254,7 @@ The pixel checks run at 640x360 and 320x180 (`--glstate` and `--cache` at
   SW Wipe transition reach Opacity, and in v0.2.0 reach it at index 4 while
   Aspect Comp at index 0 was never written after load. NOT checked: the
   picture. Nobody has watched it, and REST can't serve a mixer's picture. Windows:
-  WINDOWS_PENDING. verify.sh's oxbow step (SW Wipe, WP01, a MIXER with two
+  Arena 7.27.1 on win-lab, on Mesa's llvmpipe, lists SW Wipe as a blend mode with all 25 controls, Law first, Opacity hidden and Aspect Comp reachable, and Pattern and Aspect Comp take values; nobody has watched the picture it makes there. verify.sh's oxbow step (SW Wipe, WP01, a MIXER with two
   inputs, parameter 0 Opacity) and ofxprobe (loads, Transition and General,
   renders a Transition half-way, 0/0.5/1 differ, General with no frame rate at
   24 fps) pass.
